@@ -82,21 +82,31 @@ function AccountRepositories({
   const { load, lists } = pages;
   const list = lists.get(accountKey(account));
   const retry = list?.error?.retry;
+  const [query, setQuery] = useState('');
+  const searching = query.trim() !== '';
+  const searchingMore = searching && !!list?.next && !list.error;
   useEffect(() => {
     if (active) void load(account, 'open');
   }, [account, active, load]);
+  useEffect(() => {
+    if (active && searchingMore && !list?.pending) void load(account, 'more');
+  }, [account, active, load, searchingMore, list?.pending, list?.next]);
 
   return (
     <>
       {!!list?.repositories.length && (
         <Command label="Search repositories" className="overflow-hidden rounded-md border border-border bg-background">
           <Command.Input
+            value={query}
+            onValueChange={setQuery}
             placeholder="Search repositories…"
             className="h-9 w-full border-b border-border-subtle bg-transparent px-2 text-sm text-foreground outline-none placeholder:text-faint focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary"
           />
           <Command.List label="Repositories" className="max-h-36 overflow-y-auto p-1">
             <Command.Empty className="px-2 py-1 text-sm text-muted">
-              {list.next ? 'No matches in the loaded repositories.' : 'No matching repositories.'}
+              {searchingMore
+                ? 'Searching the remaining repositories…'
+                : list.next ? 'No matches in the loaded repositories.' : 'No matching repositories.'}
             </Command.Empty>
             {list.repositories.map((repository) => (
               <Command.Item
@@ -115,7 +125,9 @@ function AccountRepositories({
       )}
       {(!list || list.pending) && (
         <div role="status" className="flex items-center gap-2 px-2 py-1 text-sm text-muted">
-          <Spinner /> Loading repositories…
+          <Spinner /> {searchingMore && list?.loaded
+            ? `Searching all repositories, ${list.repositories.length} loaded…`
+            : 'Loading repositories…'}
         </div>
       )}
       {!!list?.skipped && (

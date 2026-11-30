@@ -22,6 +22,9 @@ describe('saved account repository pages', () => {
       skipped: 2,
     });
     expect(http).toHaveBeenCalledTimes(1);
+    expect(http.mock.calls[0]?.[0].url).toBe(
+      'https://git.internal.test:8443/api/v3/user/repos?per_page=100&sort=pushed&direction=desc',
+    );
   });
 
   it('keeps the saved GitLab host and filters when a proxy advertises a different origin', async () => {
@@ -32,11 +35,14 @@ describe('saved account repository pages', () => {
       .mockResolvedValueOnce(response([{ path_with_namespace: 'group/new-project' }]));
     const account = { host: 'git.internal.test:8443', provider: 'gitlab-self' };
     const result = await listAccountRepositories(account, http);
+    expect(http.mock.calls[0]?.[0].url).toBe(
+      'https://git.internal.test:8443/api/v4/projects?membership=true&simple=true&per_page=100&order_by=last_activity_at&sort=desc&page=1',
+    );
     expect(result.repositories[0]?.cloneUrl).toBe('https://git.internal.test:8443/group/subgroup/project.git');
     expect(http).toHaveBeenCalledTimes(1);
     await listAccountRepositories(account, http, result.next);
     expect(http.mock.calls[1]?.[0].url).toBe(
-      'https://git.internal.test:8443/api/v4/projects?membership=true&simple=true&per_page=50&order_by=id&sort=asc&page=2',
+      'https://git.internal.test:8443/api/v4/projects?membership=true&simple=true&per_page=100&order_by=last_activity_at&sort=desc&page=2',
     );
   });
 
