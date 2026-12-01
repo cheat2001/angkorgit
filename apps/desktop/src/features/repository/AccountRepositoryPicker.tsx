@@ -123,7 +123,7 @@ function AccountRepositories({
           </Command.List>
         </Command>
       )}
-      {(!list || list.pending) && (
+      {(!list || list.pending || searchingMore) && (
         <div role="status" className="flex items-center gap-2 px-2 py-1 text-sm text-muted">
           <Spinner /> {searchingMore && list?.loaded
             ? `Searching all repositories, ${list.repositories.length} loaded…`
@@ -151,13 +151,13 @@ function AccountRepositories({
             <Button variant="secondary" size="sm" onClick={() => void load(account, retry)}>
               Retry
             </Button>
-          ) : list.next && (
+          ) : list.next && !searchingMore && (
             <Button variant="secondary" size="sm" disabled={list.pending} onClick={() => void load(account, 'more')}>
               Load more
             </Button>
           )}
           {list.loaded && (
-            <Button variant="ghost" size="sm" disabled={list.pending} onClick={() => void load(account, 'refresh')}>
+            <Button variant="ghost" size="sm" disabled={list.pending || searchingMore} onClick={() => void load(account, 'refresh')}>
               Refresh
             </Button>
           )}

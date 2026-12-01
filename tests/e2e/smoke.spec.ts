@@ -2855,7 +2855,40 @@ test('searching saved account repositories loads the remaining pages until the l
   await expect(dialog.getByRole('button', { name: 'Load more' })).toBeVisible();
   expect(await pageRequests()).toEqual([1]);
 
+  await dialog.evaluate((root) => {
+    const state = window as unknown as { statusRemovals: number; loadMoreShown: number; refreshEnabled: number };
+    state.statusRemovals = 0;
+    state.loadMoreShown = 0;
+    state.refreshEnabled = 0;
+    const isLoadMore = (node: Node) => node instanceof HTMLButtonElement && node.textContent?.trim() === 'Load more';
+    new MutationObserver((records) => {
+      for (const record of records) {
+        if (record.type === 'attributes') {
+          const target = record.target as HTMLButtonElement;
+          if (target.textContent?.trim() === 'Refresh' && !target.disabled) state.refreshEnabled += 1;
+          continue;
+        }
+        for (const node of record.removedNodes) {
+          if (node instanceof Element && (node.matches('[role=status]') || node.querySelector('[role=status]'))) {
+            state.statusRemovals += 1;
+          }
+        }
+        for (const node of record.addedNodes) {
+          if (isLoadMore(node) || (node instanceof Element && [...node.querySelectorAll('button')].some(isLoadMore))) {
+            state.loadMoreShown += 1;
+          }
+        }
+      }
+    }).observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled'] });
+  });
+  const searchFlicker = () => page.evaluate(() => {
+    const { statusRemovals, loadMoreShown, refreshEnabled } =
+      window as unknown as { statusRemovals: number; loadMoreShown: number; refreshEnabled: number };
+    return { statusRemovals, loadMoreShown, refreshEnabled };
+  });
   await dialog.getByPlaceholder('Search repositories…').fill('archive');
+  await expect(dialog.getByRole('button', { name: 'Load more' })).toBeHidden();
+  await expect(dialog.getByRole('button', { name: 'Refresh' })).toBeDisabled();
   await expect(dialog.getByText('Searching the remaining repositories…')).toBeVisible();
   await expect(dialog.getByRole('status')).toHaveText('Searching all repositories, 1 loaded…');
   await page.evaluate(() => (window as unknown as { releaseSecondPage: () => void }).releaseSecondPage());
@@ -2863,6 +2896,7 @@ test('searching saved account repositories loads the remaining pages until the l
   await expect(dialog.getByRole('button', { name: 'Load more' })).toBeHidden();
   await expect(dialog.getByRole('status')).toHaveCount(0);
   expect(await pageRequests()).toEqual([1, 2, 3]);
+  expect(await searchFlicker()).toEqual({ statusRemovals: 1, loadMoreShown: 0, refreshEnabled: 1 });
   await dialog.getByPlaceholder('Search repositories…').fill('');
   await expect(dialog.getByRole('listbox', { name: 'Repositories' }))
     .toHaveText('temple-labs/recent-apitemple-labs/paymentstemple-labs/old-archive');
