@@ -5072,6 +5072,13 @@ fn pull_moves_a_submodule_that_was_at_the_recorded_commit() {
 fn group_update_skips_initialized_submodule_targets_without_moving_refs() {
     let fx = SubmoduleFixture::new();
     let sub = fx.local_sub();
+    let alias = fx.local.dir.join("deps/Lib");
+    // Exercise the identity fallback on case-sensitive Unix test runners too.
+    #[cfg(unix)]
+    if !alias.is_dir() {
+        std::os::unix::fs::symlink("lib", &alias).unwrap();
+    }
+    core::set_config(Some(fx.local.path()), "core.ignorecase", "false", false).unwrap();
     git_in(
         &sub,
         &[
@@ -5085,17 +5092,20 @@ fn group_update_skips_initialized_submodule_targets_without_moving_refs() {
     assert_eq!(git_in(&sub, &["rev-parse", "@{upstream}"]), fx.first);
     assert_eq!(rev(&fx._library, "HEAD"), fx.second);
 
-    for (pull, skip_hooks) in [(false, false), (true, false), (true, true)] {
-        let control = core::GroupUpdateControl::skipping_hooks(skip_hooks);
-        let result = core::group_update_controlled(sub.to_str().unwrap(), pull, &control).unwrap();
-        assert_eq!(result.status, "skipped");
-        assert_eq!(
-            result.message,
-            "Submodules aren’t updated separately in group operations."
-        );
-        assert!(result.changes.is_empty());
-        assert_eq!(git_in(&sub, &["rev-parse", "HEAD"]), fx.first);
-        assert_eq!(git_in(&sub, &["rev-parse", "@{upstream}"]), fx.first);
+    for target in [&sub, &alias].into_iter().filter(|target| target.is_dir()) {
+        for (pull, skip_hooks) in [(false, false), (true, false), (true, true)] {
+            let control = core::GroupUpdateControl::skipping_hooks(skip_hooks);
+            let result =
+                core::group_update_controlled(target.to_str().unwrap(), pull, &control).unwrap();
+            assert_eq!(result.status, "skipped", "{}", target.display());
+            assert_eq!(
+                result.message,
+                "Submodules aren’t updated separately in group operations."
+            );
+            assert!(result.changes.is_empty());
+            assert_eq!(git_in(&sub, &["rev-parse", "HEAD"]), fx.first);
+            assert_eq!(git_in(&sub, &["rev-parse", "@{upstream}"]), fx.first);
+        }
     }
 }
 
@@ -5127,16 +5137,18 @@ fn group_update_skips_uninitialized_submodule_targets_with_or_without_a_folder()
 #[test]
 fn group_update_keeps_independent_nested_repositories_eligible() {
     let fx = SubmoduleFixture::new();
-    let nested = fx.local.dir.join("deps/independent");
+    // On a case-sensitive disk, the distinct sibling must still update even if
+    // the parent's Git config says to ignore case.
+    let target = if fx.local.dir.join("deps/Lib").exists() {
+        "deps/independent"
+    } else {
+        core::set_config(Some(fx.local.path()), "core.ignorecase", "true", false).unwrap();
+        "deps/Lib"
+    };
+    let nested = fx.local.dir.join(target);
     git_in(
         &fx.local.dir,
-        &[
-            "clone",
-            "-qb",
-            "master",
-            fx._library.path(),
-            "deps/independent",
-        ],
+        &["clone", "-qb", "master", fx._library.path(), target],
     );
     fx._library.write("lib.txt", "three\n");
     let new = commit_all(&fx._library, "lib three");
