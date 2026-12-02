@@ -5073,7 +5073,6 @@ fn group_update_skips_initialized_submodule_targets_without_moving_refs() {
     let fx = SubmoduleFixture::new();
     let sub = fx.local_sub();
     let alias = fx.local.dir.join("deps/Lib");
-    // Exercise the identity fallback on case-sensitive Unix test runners too.
     #[cfg(unix)]
     if !alias.is_dir() {
         std::os::unix::fs::symlink("lib", &alias).unwrap();
@@ -5107,6 +5106,31 @@ fn group_update_skips_initialized_submodule_targets_without_moving_refs() {
             assert_eq!(git_in(&sub, &["rev-parse", "@{upstream}"]), fx.first);
         }
     }
+    #[cfg(target_os = "linux")]
+    {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt, path::Path};
+
+        let raw = b"deps/lib-\xff";
+        let renamed = fx.local.dir.join(OsStr::from_bytes(raw));
+        std::fs::rename(&sub, &renamed).unwrap();
+        let alias = fx.local.dir.join("deps/raw-alias");
+        std::os::unix::fs::symlink(&renamed, &alias).unwrap();
+        let parent = git2::Repository::open(fx.local.path()).unwrap();
+        let mut index = parent.index().unwrap();
+        let mut entry = index.get_path(Path::new("deps/lib"), 0).unwrap();
+        index.remove_path(Path::new("deps/lib")).unwrap();
+        entry.path = raw.to_vec();
+        index.add(&entry).unwrap();
+        index.write().unwrap();
+
+        let declaration = [b"[submodule \"library\"]\npath = ".as_slice(), raw, b"\n"].concat();
+        std::fs::write(fx.local.dir.join(".gitmodules"), declaration).unwrap();
+        for pull in [false, true] {
+            let result = core::group_update(alias.to_str().unwrap(), pull).unwrap();
+            assert_eq!(result.status, "skipped");
+            assert!(result.message.starts_with("Submodules"));
+        }
+    }
 }
 
 #[test]
@@ -5132,13 +5156,23 @@ fn group_update_skips_uninitialized_submodule_targets_with_or_without_a_folder()
         assert!(result.message.starts_with("Submodules"));
     }
     assert!(!sub.exists());
+
+    let parent = git2::Repository::open(fx.local.path()).unwrap();
+    std::fs::write(parent.path().join("index"), b"invalid index").unwrap();
+    for pull in [false, true] {
+        let error = core::group_update(sub.to_str().unwrap(), pull)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("Could not read the submodule index"),
+            "{error}"
+        );
+    }
 }
 
 #[test]
 fn group_update_keeps_independent_nested_repositories_eligible() {
     let fx = SubmoduleFixture::new();
-    // On a case-sensitive disk, the distinct sibling must still update even if
-    // the parent's Git config says to ignore case.
     let target = if fx.local.dir.join("deps/Lib").exists() {
         "deps/independent"
     } else {
@@ -5162,6 +5196,22 @@ fn group_update_keeps_independent_nested_repositories_eligible() {
     let pulled = core::group_update(path, true).unwrap();
     assert_eq!(pulled.status, "ok", "{}", pulled.message);
     assert_eq!(git_in(&nested, &["rev-parse", "HEAD"]), new);
+
+    core::set_config(Some(fx.local.path()), "core.ignorecase", "false", false).unwrap();
+    git_in(&fx.local.dir, &["add", "--", target]);
+    assert!(git_in(&fx.local.dir, &["ls-files", "--stage", "--", target]).starts_with("160000 "));
+    fx._library.write("lib.txt", "four\n");
+    let newest = commit_all(&fx._library, "lib four");
+
+    let fetched = core::group_update(path, false).unwrap();
+    assert_eq!(fetched.status, "ok", "{}", fetched.message);
+    assert_eq!(git_in(&nested, &["rev-parse", "origin/master"]), newest);
+
+    let parent = git2::Repository::open(fx.local.path()).unwrap();
+    std::fs::write(parent.path().join("index"), b"invalid index").unwrap();
+    let pulled = core::group_update(path, true).unwrap();
+    assert_eq!(pulled.status, "ok", "{}", pulled.message);
+    assert_eq!(git_in(&nested, &["rev-parse", "HEAD"]), newest);
 }
 
 #[test]

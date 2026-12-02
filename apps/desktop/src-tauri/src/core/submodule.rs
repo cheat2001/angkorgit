@@ -1,4 +1,6 @@
-use git2::{FileMode, IndexEntry, Oid, Repository, Submodule, SubmoduleIgnore, SubmoduleStatus};
+use git2::{
+    Config, ErrorCode, FileMode, Oid, Repository, Submodule, SubmoduleIgnore, SubmoduleStatus,
+};
 use same_file::Handle;
 use std::{
     io::Write,
@@ -9,54 +11,103 @@ use crate::error::{AppError, AppResult};
 
 use super::types::{SubmoduleCommits, SubmoduleInfo};
 
-pub(super) fn tracked_gitlink(path: &Path) -> Option<IndexEntry> {
+pub(super) fn is_registered_checkout(path: &Path) -> AppResult<bool> {
     let absolute;
     let path = if path.is_absolute() {
         path
     } else {
-        absolute = std::env::current_dir().ok()?.join(path);
+        absolute = std::env::current_dir()?.join(path);
         &absolute
     };
-    // Start above the target so its own .git, or the absence of its folder, is irrelevant.
-    let ancestor = path
-        .ancestors()
-        .skip(1)
-        .find(|ancestor| ancestor.is_dir())?;
-    let target = ancestor
-        .canonicalize()
-        .ok()?
-        .join(path.strip_prefix(ancestor).ok()?);
-    let parent = Repository::discover(ancestor).ok()?;
-    let workdir = parent.workdir()?.canonicalize().ok()?;
-    let index = parent.index().ok()?;
-    let gitlink_mode = u32::from(FileMode::Commit);
-    if let Ok(relative) = target.strip_prefix(&workdir) {
-        // git2 requires a valid relative path and may fold case based on core.ignorecase.
-        if matches!(relative.components().next(), Some(Component::Normal(_)))
-            && relative.to_str().is_some_and(|path| !path.contains('\0'))
+    let Some(ancestor) = path.ancestors().skip(1).find(|ancestor| ancestor.is_dir()) else {
+        return Ok(false);
+    };
+    let parent = match Repository::discover(ancestor) {
+        Ok(parent) => parent,
+        Err(error) if error.code() == ErrorCode::NotFound => return Ok(false),
+        Err(error) => return Err(error.into()),
+    };
+    let Some(workdir) = parent.workdir() else {
+        return Ok(false);
+    };
+    let workdir = workdir.canonicalize()?;
+    let enclosing = ancestor.canonicalize()?;
+    if !enclosing.starts_with(&workdir) {
+        let workdir_handle = Handle::from_path(&workdir)?;
+        if !enclosing
+            .ancestors()
+            .any(|dir| Handle::from_path(dir).is_ok_and(|handle| handle == workdir_handle))
         {
-            let exact = (0..=3)
-                .filter_map(|stage| index.get_path(relative, stage))
-                .find(|entry| {
-                    entry.mode == gitlink_mode
-                        && std::str::from_utf8(&entry.path)
-                            .is_ok_and(|indexed| Path::new(indexed) == relative)
-                });
-            if exact.is_some() {
-                return exact;
-            }
+            return Ok(false);
         }
     }
-
-    // For existing checkouts, trust filesystem identity over path spelling or Git's
-    // casing setting. A differently cased sibling on a case-sensitive disk is distinct.
-    let target_handle = Handle::from_path(&target).ok()?;
-    index.iter().find(|entry| {
-        entry.mode == gitlink_mode
-            && std::str::from_utf8(&entry.path).is_ok_and(|indexed| {
-                Handle::from_path(workdir.join(indexed)).is_ok_and(|handle| handle == target_handle)
+    let Ok(suffix) = path.strip_prefix(ancestor) else {
+        return Ok(false);
+    };
+    if !suffix
+        .components()
+        .all(|part| matches!(part, Component::Normal(_)))
+    {
+        return Ok(false);
+    }
+    let target = enclosing.join(suffix);
+    let gitmodules = workdir.join(".gitmodules");
+    if !gitmodules.try_exists()? {
+        return Ok(false);
+    }
+    let config = Config::open(&gitmodules)?;
+    let mut entries = config.entries(Some(r"^submodule\..*\.path$"))?;
+    let target_handle = Handle::from_path(&target).ok();
+    let mut index = None;
+    while let Some(entry) = entries.next() {
+        let entry = entry?;
+        if entry.include_depth() != 0 {
+            continue;
+        }
+        let Some(recorded) = git_relative_path(entry.value_bytes()) else {
+            continue;
+        };
+        let declared = workdir.join(recorded);
+        if declared != target
+            && !target_handle.as_ref().is_some_and(|target_handle| {
+                Handle::from_path(&declared).is_ok_and(|handle| &handle == target_handle)
             })
-    })
+        {
+            continue;
+        }
+        if index.is_none() {
+            index = Some(parent.index().map_err(|error| {
+                AppError::other(format!(
+                    "Could not read the submodule index in {}: {error}",
+                    workdir.display()
+                ))
+            })?);
+        }
+        if index.as_ref().is_some_and(|index| {
+            (0..=3).any(|stage| {
+                index.get_path(recorded, stage).is_some_and(|indexed| {
+                    indexed.mode == u32::from(FileMode::Commit)
+                        && git_relative_path(&indexed.path) == Some(recorded)
+                })
+            })
+        }) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn git_relative_path(bytes: &[u8]) -> Option<&Path> {
+    if bytes.is_empty() || bytes.contains(&0) {
+        return None;
+    }
+    #[cfg(unix)]
+    let path = Path::new(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(bytes));
+    #[cfg(not(unix))]
+    let path = Path::new(std::str::from_utf8(bytes).ok()?);
+    path.components()
+        .all(|part| matches!(part, Component::Normal(_)))
+        .then_some(path)
 }
 
 pub fn list(path: &str) -> AppResult<Vec<SubmoduleInfo>> {
