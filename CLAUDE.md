@@ -1325,7 +1325,10 @@ features/
 │   │                           writes, not socket I/O; settled rows ignore late responses/errors.
 │   │                           Pull's checkout behavior matches toolbar Pull exactly. Group pull
 │   │                           follows the configured upstream and only fast-forwards, never
-│   │                           merges or rebases.
+│   │                           merges or rebases. Fetch all and Pull all skip direct submodule
+│   │                           targets (exact gitlinks in the enclosing worktree's index, even
+│   │                           without a checkout). A parent fast-forward still follows its
+│   │                           recorded commit for in-sync submodules (G53).
 │   │                           closeRepoGroup, deleteRepoGroup (confirm
 │   │                           only when the group has repos; the repos stay in recents),
 │   │                           plural(count, noun) handles -y → -ies. DRAG: rows are

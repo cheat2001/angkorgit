@@ -5069,6 +5069,90 @@ fn pull_moves_a_submodule_that_was_at_the_recorded_commit() {
 }
 
 #[test]
+fn group_update_skips_initialized_submodule_targets_without_moving_refs() {
+    let fx = SubmoduleFixture::new();
+    let sub = fx.local_sub();
+    git_in(
+        &sub,
+        &[
+            "checkout",
+            "-qb",
+            "group-target",
+            "--track",
+            "origin/master",
+        ],
+    );
+    assert_eq!(git_in(&sub, &["rev-parse", "@{upstream}"]), fx.first);
+    assert_eq!(rev(&fx._library, "HEAD"), fx.second);
+
+    for (pull, skip_hooks) in [(false, false), (true, false), (true, true)] {
+        let control = core::GroupUpdateControl::skipping_hooks(skip_hooks);
+        let result = core::group_update_controlled(sub.to_str().unwrap(), pull, &control).unwrap();
+        assert_eq!(result.status, "skipped");
+        assert_eq!(
+            result.message,
+            "Submodules aren’t updated separately in group operations."
+        );
+        assert!(result.changes.is_empty());
+        assert_eq!(git_in(&sub, &["rev-parse", "HEAD"]), fx.first);
+        assert_eq!(git_in(&sub, &["rev-parse", "@{upstream}"]), fx.first);
+    }
+}
+
+#[test]
+fn group_update_skips_uninitialized_submodule_targets_with_or_without_a_folder() {
+    let fx = SubmoduleFixture::new();
+    let sub = fx.local_sub();
+    git_in(
+        &fx.local.dir,
+        &["submodule", "deinit", "-f", "--", "deps/lib"],
+    );
+    assert!(sub.is_dir());
+    assert!(!sub.join(".git").exists());
+    for pull in [false, true] {
+        let result = core::group_update(sub.to_str().unwrap(), pull).unwrap();
+        assert_eq!(result.status, "skipped");
+        assert!(result.message.starts_with("Submodules"));
+    }
+
+    std::fs::remove_dir_all(sub.parent().unwrap()).unwrap();
+    for pull in [false, true] {
+        let result = core::group_update(sub.to_str().unwrap(), pull).unwrap();
+        assert_eq!(result.status, "skipped");
+        assert!(result.message.starts_with("Submodules"));
+    }
+    assert!(!sub.exists());
+}
+
+#[test]
+fn group_update_keeps_independent_nested_repositories_eligible() {
+    let fx = SubmoduleFixture::new();
+    let nested = fx.local.dir.join("deps/independent");
+    git_in(
+        &fx.local.dir,
+        &[
+            "clone",
+            "-qb",
+            "master",
+            fx._library.path(),
+            "deps/independent",
+        ],
+    );
+    fx._library.write("lib.txt", "three\n");
+    let new = commit_all(&fx._library, "lib three");
+    let path = nested.to_str().unwrap();
+
+    let fetched = core::group_update(path, false).unwrap();
+    assert_eq!(fetched.status, "ok", "{}", fetched.message);
+    assert_eq!(git_in(&nested, &["rev-parse", "HEAD"]), fx.second);
+    assert_eq!(git_in(&nested, &["rev-parse", "origin/master"]), new);
+
+    let pulled = core::group_update(path, true).unwrap();
+    assert_eq!(pulled.status, "ok", "{}", pulled.message);
+    assert_eq!(git_in(&nested, &["rev-parse", "HEAD"]), new);
+}
+
+#[test]
 fn group_pull_moves_an_in_sync_submodule_like_the_toolbar_pull() {
     let fx = SubmoduleFixture::new();
     let result = core::group_update(fx.local.path(), true).unwrap();

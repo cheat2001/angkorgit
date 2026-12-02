@@ -1,9 +1,44 @@
 use git2::{Oid, Repository, Submodule, SubmoduleIgnore, SubmoduleStatus};
-use std::{io::Write, path::Path};
+use std::{
+    io::Write,
+    path::{Component, Path},
+};
 
 use crate::error::{AppError, AppResult};
 
 use super::types::{SubmoduleCommits, SubmoduleInfo};
+
+pub(super) fn tracked_gitlink(path: &Path) -> Option<git2::IndexEntry> {
+    let absolute;
+    let path = if path.is_absolute() {
+        path
+    } else {
+        absolute = std::env::current_dir().ok()?.join(path);
+        &absolute
+    };
+    // Start above the target so its own .git, or the absence of its folder, is irrelevant.
+    let ancestor = path
+        .ancestors()
+        .skip(1)
+        .find(|ancestor| ancestor.is_dir())?;
+    let target = ancestor
+        .canonicalize()
+        .ok()?
+        .join(path.strip_prefix(ancestor).ok()?);
+    let parent = Repository::discover(ancestor).ok()?;
+    let workdir = parent.workdir()?.canonicalize().ok()?;
+    let relative = target.strip_prefix(workdir).ok()?;
+    // git2's index lookup requires a nonempty, valid repository-relative path.
+    if !matches!(relative.components().next(), Some(Component::Normal(_)))
+        || relative.to_str()?.contains('\0')
+    {
+        return None;
+    }
+    let index = parent.index().ok()?;
+    (0..=3)
+        .filter_map(|stage| index.get_path(relative, stage))
+        .find(|entry| entry.mode == u32::from(git2::FileMode::Commit))
+}
 
 pub fn list(path: &str) -> AppResult<Vec<SubmoduleInfo>> {
     let repo = super::repo::open(path)?;
