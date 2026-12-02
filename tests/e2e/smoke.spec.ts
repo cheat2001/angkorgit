@@ -2826,6 +2826,82 @@ test('clone from saved accounts caches pages and keeps results when a later page
   expect(await requests()).toEqual(['demo-work:first', 'demo-work:next', 'demo-work:next', 'demo-user:first']);
 });
 
+test('searching saved account repositories loads the remaining pages until the list is complete', async ({ page }) => {
+  const dialog = await openCloneWithTwoAccounts(page);
+  await page.evaluate(async () => {
+    const { ipc } = await import('/src/core/ipc.ts');
+    const original = ipc.accountRepositories;
+    const state = window as unknown as { pageRequests: number[]; releaseSecondPage: () => void };
+    state.pageRequests = [];
+    const secondPageGate = new Promise<void>((resolve) => { state.releaseSecondPage = resolve; });
+    ipc.accountRepositories = async (account, cursor) => {
+      if (account.username !== 'demo-work') return original(account, cursor);
+      const page = cursor?.kind === 'github' ? Number(new URL(cursor.url).searchParams.get('page')) : 1;
+      state.pageRequests.push(page);
+      if (page === 2) await secondPageGate;
+      const repo = ['temple-labs/recent-api', 'temple-labs/payments', 'temple-labs/old-archive'][page - 1]!;
+      return {
+        repositories: [{ fullName: repo, cloneUrl: `https://github.com/${repo}.git` }],
+        next: page < 3 ? { kind: 'github', url: `https://api.github.com/user/repos?page=${page + 1}` } : null,
+        skipped: 0,
+      };
+    };
+  });
+  const pageRequests = () => page.evaluate(() => (window as unknown as { pageRequests: number[] }).pageRequests);
+  await dialog.getByRole('button', { name: 'Browse saved accounts' }).click();
+  await dialog.getByRole('combobox', { name: 'Saved account' }).click();
+  await page.getByRole('option', { name: 'demo-work on github.com' }).click();
+  await expect(dialog.getByRole('option', { name: 'temple-labs/recent-api' })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Load more' })).toBeVisible();
+  expect(await pageRequests()).toEqual([1]);
+
+  await dialog.evaluate((root) => {
+    const state = window as unknown as { statusRemovals: number; loadMoreShown: number; refreshEnabled: number };
+    state.statusRemovals = 0;
+    state.loadMoreShown = 0;
+    state.refreshEnabled = 0;
+    const isLoadMore = (node: Node) => node instanceof HTMLButtonElement && node.textContent?.trim() === 'Load more';
+    new MutationObserver((records) => {
+      for (const record of records) {
+        if (record.type === 'attributes') {
+          const target = record.target as HTMLButtonElement;
+          if (target.textContent?.trim() === 'Refresh' && !target.disabled) state.refreshEnabled += 1;
+          continue;
+        }
+        for (const node of record.removedNodes) {
+          if (node instanceof Element && (node.matches('[role=status]') || node.querySelector('[role=status]'))) {
+            state.statusRemovals += 1;
+          }
+        }
+        for (const node of record.addedNodes) {
+          if (isLoadMore(node) || (node instanceof Element && [...node.querySelectorAll('button')].some(isLoadMore))) {
+            state.loadMoreShown += 1;
+          }
+        }
+      }
+    }).observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled'] });
+  });
+  const searchFlicker = () => page.evaluate(() => {
+    const { statusRemovals, loadMoreShown, refreshEnabled } =
+      window as unknown as { statusRemovals: number; loadMoreShown: number; refreshEnabled: number };
+    return { statusRemovals, loadMoreShown, refreshEnabled };
+  });
+  await dialog.getByPlaceholder('Search repositories…').fill('archive');
+  await expect(dialog.getByRole('button', { name: 'Load more' })).toBeHidden();
+  await expect(dialog.getByRole('button', { name: 'Refresh' })).toBeDisabled();
+  await expect(dialog.getByText('Searching the remaining repositories…')).toBeVisible();
+  await expect(dialog.getByRole('status')).toHaveText('Searching all repositories, 1 loaded…');
+  await page.evaluate(() => (window as unknown as { releaseSecondPage: () => void }).releaseSecondPage());
+  await expect(dialog.getByRole('option', { name: 'temple-labs/old-archive' })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Load more' })).toBeHidden();
+  await expect(dialog.getByRole('status')).toHaveCount(0);
+  expect(await pageRequests()).toEqual([1, 2, 3]);
+  expect(await searchFlicker()).toEqual({ statusRemovals: 1, loadMoreShown: 0, refreshEnabled: 1 });
+  await dialog.getByPlaceholder('Search repositories…').fill('');
+  await expect(dialog.getByRole('listbox', { name: 'Repositories' }))
+    .toHaveText('temple-labs/recent-apitemple-labs/paymentstemple-labs/old-archive');
+});
+
 test('a diff selection keeps its lines after scrolling away and back', async ({ page }) => {
   await page.goto('/');
   await page.getByText('angkorgit', { exact: true }).first().click();

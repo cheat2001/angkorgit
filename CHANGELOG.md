@@ -9,7 +9,9 @@ All notable changes to AngKorGit are documented here. The format follows
 ### Added
 - **Clone from saved accounts** (#47). Browse and search repositories from your
   GitHub, GitLab or Bitbucket Cloud accounts in the clone dialog. AngKorGit
-  remembers the selected account for that repository.
+  remembers the selected account for that repository. The most recently active
+  repositories come first on GitHub and GitLab, and a search looks through all of
+  your repositories, not only the pages loaded so far.
 
 ## [0.28.0] — 2026-11-15
 

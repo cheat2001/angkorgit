@@ -26,7 +26,8 @@ export interface AccountRepositoryPage {
 }
 
 const bitbucketApi = 'https://api.bitbucket.org/2.0';
-const workspaceList = `${bitbucketApi}/user/workspaces?pagelen=50`;
+const pageSize = 100;
+const workspaceList = `${bitbucketApi}/user/workspaces?pagelen=${pageSize}`;
 const forgeDetails = {
   github: { label: 'GitHub', parseMessage: githubMessage, scopes: 'Metadata and Contents read access' },
   gitlab: { label: 'GitLab', parseMessage: gitlabMessage, scopes: 'read_api (or api) and repository read access' },
@@ -103,7 +104,7 @@ async function bitbucketRepositories(
       skipped: 0,
     };
   }
-  page ??= `${bitbucketApi}/user/workspaces/${encodeURIComponent(workspace)}/permissions/repositories?pagelen=50`;
+  page ??= `${bitbucketApi}/user/workspaces/${encodeURIComponent(workspace)}/permissions/repositories?pagelen=${pageSize}`;
   const { data } = await get(page);
   const result = data as { values?: { repository?: { full_name?: string } }[]; next?: string };
   if (!Array.isArray(result?.values)) throw new Error('Bitbucket returned an invalid repository list.');
@@ -145,8 +146,8 @@ export async function listAccountRepositories(
       : { kind, workspacePage: workspaceList, workspaces: [], repositoryPage: null });
   }
   const first = kind === 'github'
-    ? `${githubApiBase(new URL(origin).host)}/user/repos?per_page=50`
-    : `${origin}/api/v4/projects?membership=true&simple=true&per_page=50&order_by=id&sort=asc&page=1`;
+    ? `${githubApiBase(new URL(origin).host)}/user/repos?per_page=${pageSize}&sort=pushed&direction=desc`
+    : `${origin}/api/v4/projects?membership=true&simple=true&per_page=${pageSize}&order_by=last_activity_at&sort=desc&page=1`;
   const url = cursor?.kind === kind ? cursor.url : first;
   const { data, response } = await get(url);
   if (!Array.isArray(data)) throw new Error(`${label} returned an invalid repository list.`);
