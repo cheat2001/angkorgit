@@ -116,7 +116,7 @@ export function RepositoryPage() {
     ui.closeFileHistory();
     ui.selectFile(null);
     ui.openConflict(null);
-    void reload(repoPath);
+    void useGraph.getState().open(repoPath);
 
     let unlisten: (() => void) | undefined;
     let cancelled = false;
@@ -169,7 +169,7 @@ export function RepositoryPage() {
       unlisten?.();
       void ipc.watchStop(repoPath);
     };
-  }, [repoPath, reload, navigate]);
+  }, [repoPath, navigate]);
 
   const repoRemotes = useRepo((s) => s.remotes);
   const repoBranches = useRepo((s) => s.branches);

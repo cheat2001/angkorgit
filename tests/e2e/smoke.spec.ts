@@ -997,6 +997,46 @@ test('a hook that fails after a tab switch stays with its repository and offers 
   await expect(summary).toHaveValue('fix: started in angkorgit');
 });
 
+test('a pull that finishes after a tab switch leaves the other tab\'s graph alone', async ({ page }) => {
+  await page.goto('/');
+  await page.getByText('angkorgit', { exact: true }).first().click();
+  await expect(page.getByPlaceholder('Search commits…')).toBeVisible({ timeout: 10_000 });
+  await page.keyboard.press('ControlOrMeta+k');
+  await page.getByRole('option', { name: 'temple-ui' }).click();
+  const tabs = page.getByRole('tab');
+  await expect(tabs).toHaveCount(2);
+  await page.keyboard.press('ControlOrMeta+1');
+  await expect(tabs.nth(0)).toHaveAttribute('aria-selected', 'true');
+
+  await page.evaluate(async () => {
+    const { ipc } = await import('/src/core/ipc.ts');
+    const held = window as unknown as { __pullPaths: string[]; __finishPull?: () => void };
+    held.__pullPaths = [];
+    ipc.pull = (path) =>
+      new Promise((resolve) => {
+        held.__pullPaths.push(path);
+        held.__finishPull = () => resolve({ status: 'fast_forward', message: 'Fast-forwarded main (held)' });
+      });
+  });
+  await page.getByRole('button', { name: /^Pull( \d+)?$/ }).click();
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as { __pullPaths: string[] }).__pullPaths.length))
+    .toBe(1);
+
+  await page.keyboard.press('ControlOrMeta+2');
+  await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true');
+  const row = page.getByRole('row').filter({ hasText: /\S/ }).nth(3);
+  await row.click();
+  await expect(row).toHaveAttribute('aria-selected', 'true');
+
+  await page.evaluate(() => (window as unknown as { __finishPull: () => void }).__finishPull());
+  await expect(page.getByText('Fast-forwarded main (held)')).toBeVisible();
+  await page.waitForTimeout(500);
+  await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true');
+  await expect(row).toHaveAttribute('aria-selected', 'true');
+  expect(await page.getByRole('row', { selected: true }).count()).toBe(1);
+});
+
 test('a commit hook keeps the commit busy and reports its failure while a graph commit is selected', async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem('angkorgit-demo-hooks', 'fail');

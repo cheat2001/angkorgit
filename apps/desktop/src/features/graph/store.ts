@@ -40,6 +40,7 @@ interface GraphState {
   lastPath: string | null;
   pendingScrollIndex: number | null;
 
+  open: (path: string) => Promise<void>;
   reload: (path: string) => Promise<void>;
   loadMore: (path: string) => Promise<void>;
   setFilters: (path: string, filters: Partial<GraphFilters>) => void;
@@ -158,6 +159,11 @@ export const useGraph = create<GraphState>((set, get) => {
     pendingScrollIndex: null,
 
     reload: async (path: string) => {
+      if (get().lastPath !== path) return;
+      await get().open(path);
+    },
+
+    open: async (path: string) => {
       const samePath = get().lastPath === path;
       if (!samePath) {
         findSeq += 1;

@@ -13,6 +13,11 @@ All notable changes to AngKorGit are documented here. The format follows
   repositories come first on GitHub and GitLab, and a search looks through all of
   your repositories, not only the pages loaded so far.
 
+### Fixed
+- A pull, push or fetch that finished after you switched to another tab loaded
+  the first repository's graph under the second one. Clicking a commit then
+  failed with "object not found". The graph now stays with the tab you are on.
+
 ## [0.28.0] — 2026-11-15
 
 The hooks release. AngKorGit now runs the hooks Git runs after a checkout, a pull or
