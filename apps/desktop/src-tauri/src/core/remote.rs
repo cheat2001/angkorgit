@@ -495,21 +495,25 @@ fn group_update_inner(
     control: &GroupUpdateControl,
 ) -> AppResult<GroupUpdateResult> {
     control.ensure_active()?;
-    if !Path::new(path).is_dir() {
-        return Ok(GroupUpdateResult {
-            status: "skipped".into(),
-            message: "Repository folder no longer exists".into(),
-            changes: Vec::new(),
-            ..Default::default()
-        });
-    }
-    let repo = super::repo::open(path)?;
     let result = |status: &str, message: String| GroupUpdateResult {
         status: status.into(),
         message,
         changes: Vec::new(),
         ..Default::default()
     };
+    if pull && super::submodule::is_registered_checkout(Path::new(path))? {
+        return Ok(result(
+            "skipped",
+            "Submodules aren’t updated separately in group operations.".into(),
+        ));
+    }
+    if !Path::new(path).is_dir() {
+        return Ok(result(
+            "skipped",
+            "Repository folder no longer exists".into(),
+        ));
+    }
+    let repo = super::repo::open(path)?;
     if !pull {
         let names: Vec<String> = repo.remotes()?.iter().flatten().map(String::from).collect();
         if names.is_empty() {
