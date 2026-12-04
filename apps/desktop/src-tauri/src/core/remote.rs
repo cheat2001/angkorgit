@@ -501,7 +501,7 @@ fn group_update_inner(
         changes: Vec::new(),
         ..Default::default()
     };
-    if super::submodule::is_registered_checkout(Path::new(path))? {
+    if pull && super::submodule::is_registered_checkout(Path::new(path))? {
         return Ok(result(
             "skipped",
             "Submodules aren’t updated separately in group operations.".into(),

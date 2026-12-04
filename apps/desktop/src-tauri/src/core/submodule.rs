@@ -52,15 +52,21 @@ pub(super) fn is_registered_checkout(path: &Path) -> AppResult<bool> {
     }
     let target = enclosing.join(suffix);
     let gitmodules = workdir.join(".gitmodules");
-    if !gitmodules.try_exists()? {
+    if !gitmodules.is_file() {
         return Ok(false);
     }
-    let config = Config::open(&gitmodules)?;
-    let mut entries = config.entries(Some(r"^submodule\..*\.path$"))?;
+    let Ok(config) = Config::open(&gitmodules) else {
+        return Ok(false);
+    };
+    let Ok(mut entries) = config.entries(Some(r"^submodule\..*\.path$")) else {
+        return Ok(false);
+    };
     let target_handle = Handle::from_path(&target).ok();
     let mut index = None;
     while let Some(entry) = entries.next() {
-        let entry = entry?;
+        let Ok(entry) = entry else {
+            return Ok(false);
+        };
         if entry.include_depth() != 0 {
             continue;
         }
