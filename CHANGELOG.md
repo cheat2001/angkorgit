@@ -6,6 +6,14 @@ All notable changes to AngKorGit are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.29.0] — 2026-12-06
+
+The clone release. The clone dialog now lists the repositories from the accounts you
+already connected, so you can pick one instead of copying a URL. This release also
+fixes a graph that could show the wrong repository after switching tabs during a pull,
+and stops Pull all from pulling a submodule on its own. Thanks to @ChrisLauinger77, who
+built the clone browser and the submodule fix.
+
 ### Added
 - **Clone from saved accounts** (#47). Browse and search repositories from your
   GitHub, GitLab or Bitbucket Cloud accounts in the clone dialog. AngKorGit
@@ -17,6 +25,10 @@ All notable changes to AngKorGit are documented here. The format follows
 - A pull, push or fetch that finished after you switched to another tab loaded
   the first repository's graph under the second one. Clicking a commit then
   failed with "object not found". The graph now stays with the tab you are on.
+- Pull all pulled a submodule as if it were its own repository when both were in
+  the same group. The submodule's row now says it was skipped, and pulling its
+  parent still moves it to the commit the parent records. Fetch all fetches it as
+  before.
 
 ## [0.28.0] — 2026-11-15
 
@@ -1995,7 +2007,8 @@ The first release. 🏛️
 - AI assistant with pluggable providers (OpenAI, Anthropic, Gemini, Ollama,
   LM Studio): commit messages, diff/conflict explanations, PR descriptions, reviews
 
-[Unreleased]: https://github.com/cheat2001/angkorgit/compare/v0.28.0...HEAD
+[Unreleased]: https://github.com/cheat2001/angkorgit/compare/v0.29.0...HEAD
+[0.29.0]: https://github.com/cheat2001/angkorgit/compare/v0.28.0...v0.29.0
 [0.28.0]: https://github.com/cheat2001/angkorgit/compare/v0.27.0...v0.28.0
 [0.27.0]: https://github.com/cheat2001/angkorgit/compare/v0.26.0...v0.27.0
 [0.26.0]: https://github.com/cheat2001/angkorgit/compare/v0.25.0...v0.26.0
