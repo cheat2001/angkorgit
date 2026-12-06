@@ -5069,6 +5069,187 @@ fn pull_moves_a_submodule_that_was_at_the_recorded_commit() {
 }
 
 #[test]
+fn group_pull_skips_initialized_submodule_targets_while_fetch_still_fetches_them() {
+    let fx = SubmoduleFixture::new();
+    let sub = fx.local_sub();
+    let alias = fx.local.dir.join("deps/Lib");
+    #[cfg(unix)]
+    if !alias.is_dir() {
+        std::os::unix::fs::symlink("lib", &alias).unwrap();
+    }
+    core::set_config(Some(fx.local.path()), "core.ignorecase", "false", false).unwrap();
+    git_in(
+        &sub,
+        &[
+            "checkout",
+            "-qb",
+            "group-target",
+            "--track",
+            "origin/master",
+        ],
+    );
+    assert_eq!(git_in(&sub, &["rev-parse", "@{upstream}"]), fx.first);
+    assert_eq!(rev(&fx._library, "HEAD"), fx.second);
+
+    for target in [&sub, &alias].into_iter().filter(|target| target.is_dir()) {
+        for skip_hooks in [false, true] {
+            let control = core::GroupUpdateControl::skipping_hooks(skip_hooks);
+            let result =
+                core::group_update_controlled(target.to_str().unwrap(), true, &control).unwrap();
+            assert_eq!(result.status, "skipped", "{}", target.display());
+            assert_eq!(
+                result.message,
+                "Submodules aren’t updated separately in group operations."
+            );
+            assert!(result.changes.is_empty());
+            assert_eq!(git_in(&sub, &["rev-parse", "HEAD"]), fx.first);
+            assert_eq!(git_in(&sub, &["rev-parse", "@{upstream}"]), fx.first);
+        }
+    }
+    let fetched = core::group_update(sub.to_str().unwrap(), false).unwrap();
+    assert_eq!(fetched.status, "ok", "{}", fetched.message);
+    assert_eq!(git_in(&sub, &["rev-parse", "HEAD"]), fx.first);
+    assert_eq!(git_in(&sub, &["rev-parse", "@{upstream}"]), fx.second);
+    #[cfg(target_os = "linux")]
+    {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt, path::Path};
+
+        let raw = b"deps/lib-\xff";
+        let renamed = fx.local.dir.join(OsStr::from_bytes(raw));
+        std::fs::rename(&sub, &renamed).unwrap();
+        let alias = fx.local.dir.join("deps/raw-alias");
+        std::os::unix::fs::symlink(&renamed, &alias).unwrap();
+        let parent = git2::Repository::open(fx.local.path()).unwrap();
+        let mut index = parent.index().unwrap();
+        let mut entry = index.get_path(Path::new("deps/lib"), 0).unwrap();
+        index.remove_path(Path::new("deps/lib")).unwrap();
+        entry.path = raw.to_vec();
+        index.add(&entry).unwrap();
+        index.write().unwrap();
+
+        let declaration = [b"[submodule \"library\"]\npath = ".as_slice(), raw, b"\n"].concat();
+        std::fs::write(fx.local.dir.join(".gitmodules"), declaration).unwrap();
+        let result = core::group_update(alias.to_str().unwrap(), true).unwrap();
+        assert_eq!(result.status, "skipped");
+        assert!(result.message.starts_with("Submodules"));
+    }
+}
+
+#[test]
+fn group_pull_skips_uninitialized_submodule_targets_with_or_without_a_folder() {
+    let fx = SubmoduleFixture::new();
+    let sub = fx.local_sub();
+    git_in(
+        &fx.local.dir,
+        &["submodule", "deinit", "-f", "--", "deps/lib"],
+    );
+    assert!(sub.is_dir());
+    assert!(!sub.join(".git").exists());
+    let result = core::group_update(sub.to_str().unwrap(), true).unwrap();
+    assert_eq!(result.status, "skipped");
+    assert!(result.message.starts_with("Submodules"));
+
+    std::fs::remove_dir_all(sub.parent().unwrap()).unwrap();
+    let result = core::group_update(sub.to_str().unwrap(), true).unwrap();
+    assert_eq!(result.status, "skipped");
+    assert!(result.message.starts_with("Submodules"));
+    assert!(!sub.exists());
+
+    let parent = git2::Repository::open(fx.local.path()).unwrap();
+    std::fs::write(parent.path().join("index"), b"invalid index").unwrap();
+    let error = core::group_update(sub.to_str().unwrap(), true)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("Could not read the submodule index"),
+        "{error}"
+    );
+}
+
+#[test]
+fn group_update_keeps_independent_nested_repositories_eligible() {
+    let fx = SubmoduleFixture::new();
+    let target = if fx.local.dir.join("deps/Lib").exists() {
+        "deps/independent"
+    } else {
+        core::set_config(Some(fx.local.path()), "core.ignorecase", "true", false).unwrap();
+        "deps/Lib"
+    };
+    let nested = fx.local.dir.join(target);
+    git_in(
+        &fx.local.dir,
+        &["clone", "-qb", "master", fx._library.path(), target],
+    );
+    fx._library.write("lib.txt", "three\n");
+    let new = commit_all(&fx._library, "lib three");
+    let path = nested.to_str().unwrap();
+
+    let fetched = core::group_update(path, false).unwrap();
+    assert_eq!(fetched.status, "ok", "{}", fetched.message);
+    assert_eq!(git_in(&nested, &["rev-parse", "HEAD"]), fx.second);
+    assert_eq!(git_in(&nested, &["rev-parse", "origin/master"]), new);
+
+    let pulled = core::group_update(path, true).unwrap();
+    assert_eq!(pulled.status, "ok", "{}", pulled.message);
+    assert_eq!(git_in(&nested, &["rev-parse", "HEAD"]), new);
+
+    core::set_config(Some(fx.local.path()), "core.ignorecase", "false", false).unwrap();
+    git_in(&fx.local.dir, &["add", "--", target]);
+    assert!(git_in(&fx.local.dir, &["ls-files", "--stage", "--", target]).starts_with("160000 "));
+    fx._library.write("lib.txt", "four\n");
+    let newest = commit_all(&fx._library, "lib four");
+
+    let fetched = core::group_update(path, false).unwrap();
+    assert_eq!(fetched.status, "ok", "{}", fetched.message);
+    assert_eq!(git_in(&nested, &["rev-parse", "origin/master"]), newest);
+
+    let parent = git2::Repository::open(fx.local.path()).unwrap();
+    std::fs::write(parent.path().join("index"), b"invalid index").unwrap();
+    let pulled = core::group_update(path, true).unwrap();
+    assert_eq!(pulled.status, "ok", "{}", pulled.message);
+    assert_eq!(git_in(&nested, &["rev-parse", "HEAD"]), newest);
+}
+
+#[test]
+fn group_update_treats_an_unreadable_gitmodules_as_no_submodules() {
+    let fx = SubmoduleFixture::new();
+    let nested = fx.local.dir.join("deps/independent");
+    git_in(
+        &fx.local.dir,
+        &[
+            "clone",
+            "-qb",
+            "master",
+            fx._library.path(),
+            "deps/independent",
+        ],
+    );
+    let path = nested.to_str().unwrap();
+    let gitmodules = fx.local.dir.join(".gitmodules");
+    let mut expected = fx.second.clone();
+    for (round, broken) in ["unparseable", "unreadable"].into_iter().enumerate() {
+        if broken == "unparseable" {
+            std::fs::write(&gitmodules, "[submodule \"library\"\npath = deps/lib\n").unwrap();
+        } else {
+            std::fs::remove_file(&gitmodules).unwrap();
+            std::fs::create_dir(&gitmodules).unwrap();
+        }
+        fx._library.write("lib.txt", &format!("round {round}\n"));
+        let new = commit_all(&fx._library, &format!("lib round {round}"));
+
+        let fetched = core::group_update(path, false).unwrap();
+        assert_eq!(fetched.status, "ok", "{broken}: {}", fetched.message);
+        assert_eq!(git_in(&nested, &["rev-parse", "HEAD"]), expected);
+        assert_eq!(git_in(&nested, &["rev-parse", "origin/master"]), new);
+
+        let pulled = core::group_update(path, true).unwrap();
+        assert_eq!(pulled.status, "ok", "{broken}: {}", pulled.message);
+        assert_eq!(git_in(&nested, &["rev-parse", "HEAD"]), new);
+        expected = new;
+    }
+}
+
+#[test]
 fn group_pull_moves_an_in_sync_submodule_like_the_toolbar_pull() {
     let fx = SubmoduleFixture::new();
     let result = core::group_update(fx.local.path(), true).unwrap();
