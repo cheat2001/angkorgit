@@ -10,6 +10,8 @@ All notable changes to AngKorGit are documented here. The format follows
 - Two open tabs with the same long folder name drew their parent folder hint over
   the next tab, and the active one lost its close button. The hint now stays inside
   its own tab (#94).
+- The Commit button's tooltip says "Write a summary to commit" when the summary is
+  the only thing missing, instead of just "Commit" on a disabled button (#92).
 
 ## [0.29.0] — 2026-12-06
 

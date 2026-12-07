@@ -1565,7 +1565,9 @@ export function WorkingCopyPanel() {
                 <span className="flex items-center gap-1">
                   {allStaged.length === 0 && !amend && repo?.state !== 'merge'
                     ? 'Stage a file to commit'
-                    : 'Commit'}{' '}
+                    : !summary.trim() && !amend
+                      ? 'Write a summary to commit'
+                      : 'Commit'}{' '}
                   <Kbd>{modKey()}</Kbd>
                   <Kbd>⏎</Kbd>
                 </span>

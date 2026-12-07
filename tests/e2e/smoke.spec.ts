@@ -896,6 +896,8 @@ test('commit box separates a summary line from a smaller description', async ({ 
 
   await summary.fill('');
   await expect(page.getByRole('button', { name: /^Commit \d+ files?$/ })).toBeDisabled();
+  await page.getByRole('button', { name: /^Commit \d+ files?$/ }).locator('..').hover();
+  await expect(page.getByRole('tooltip').getByText('Write a summary to commit')).toBeVisible();
   await description.click();
   await description.fill('');
   await description.press('Backspace');
