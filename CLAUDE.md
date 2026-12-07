@@ -941,7 +941,14 @@ components/                   ← RepoTabs (MISSING FOLDERS + SAME NAMES, owner 
                                 (data-tab-hint) draws over it; a plain truncate hint would
                                 put its whole width into the tab's min-content, and
                                 `contain: inline-size` drops it from the natural width too
-                                (both tried and measured). e2e `a short tab name keeps its
+                                (both tried and measured). "Name wins" is a SHRINK FACTOR,
+                                not shrink-0 (issue #94, 2026-12-07): the hint wrapper is
+                                `shrink-[100]` and the name shrinks normally, so the hint
+                                gives way first down to its 4ch floor and the name after
+                                it; the old `max-w-full shrink-0` name filled max-w-56 and
+                                pushed the hint and the active tab's X over the next tab
+                                (e2e `a long same-name tab keeps its folder hint inside the
+                                tab`). e2e `a short tab name keeps its
                                 letters next to a shortcut pill…` verified to fail on the
                                 fixed floors; the name span is
                                 `line-clamp-1 break-all`, NOT `truncate`, because a nowrap

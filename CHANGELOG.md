@@ -6,6 +6,11 @@ All notable changes to AngKorGit are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- Two open tabs with the same long folder name drew their parent folder hint over
+  the next tab, and the active one lost its close button. The hint now stays inside
+  its own tab (#94).
+
 ## [0.29.0] — 2026-12-06
 
 The clone release. The clone dialog now lists the repositories from the accounts you

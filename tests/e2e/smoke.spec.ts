@@ -4428,6 +4428,36 @@ test('a squeezed same-name tab hint keeps a few letters instead of one', async (
   expect((await hint.boundingBox())!.width).toBeGreaterThanOrEqual(18);
 });
 
+test('a long same-name tab keeps its folder hint inside the tab', async ({ page }) => {
+  const name = 'feature-with-a-long-branch-name-for-testing';
+  const twins = [`/Users/demo/work/frontend/${name}`, `/Users/demo/work/backend/${name}`];
+  await page.addInitScript((twins) => {
+    if (sessionStorage.getItem('seeded')) return;
+    sessionStorage.setItem('seeded', '1');
+    localStorage.setItem(
+      'angkorgit-ui',
+      JSON.stringify({ state: { repoTabs: [...twins, '/Users/demo/projects/angkorgit'], worktreeTabs: [] }, version: 0 }),
+    );
+  }, twins);
+  await page.goto('/');
+  await page.getByText('angkorgit', { exact: true }).first().click();
+  await expect(page.getByPlaceholder('Search commits…')).toBeVisible({ timeout: 10_000 });
+  await page.locator(`[data-tab-path="${twins[1]}"]`).click();
+  for (const [path, folder] of [
+    [twins[0], 'frontend'],
+    [twins[1], 'backend'],
+  ]) {
+    const tab = page.locator(`[data-tab-path="${path}"]`);
+    const hint = tab.locator('[data-tab-hint]');
+    await expect(hint).toHaveText(folder);
+    const tabBox = (await tab.boundingBox())!;
+    const hintBox = (await hint.boundingBox())!;
+    expect(hintBox.x).toBeGreaterThanOrEqual(tabBox.x);
+    expect(hintBox.x + hintBox.width).toBeLessThanOrEqual(tabBox.x + tabBox.width);
+    expect(hintBox.width).toBeGreaterThanOrEqual(18);
+  }
+});
+
 test('switching between dark and light recolours every control in the same frame', async ({ page }) => {
   await page.goto('/');
   await page.getByText('angkorgit', { exact: true }).first().click();

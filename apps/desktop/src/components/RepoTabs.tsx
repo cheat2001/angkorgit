@@ -276,14 +276,14 @@ export function RepoTabs() {
           />
         )}
         <span
-          className={cn('line-clamp-1 break-all', labels.get(path)?.hint && 'max-w-full shrink-0')}
+          className="line-clamp-1 break-all"
           style={{ minWidth: `${Math.min(label(path).length, active ? ACTIVE_NAME_MIN_CH : TAB_NAME_MIN_CH)}ch` }}
         >
           {label(path)}
         </span>
         {labels.get(path)?.hint && (
           <span
-            className="relative h-4 text-[10px] leading-4"
+            className="relative h-4 shrink-[100] text-[10px] leading-4"
             style={{ minWidth: `${Math.min(labels.get(path)?.hint?.length ?? 0, HINT_MIN_CH)}ch` }}
           >
             <span aria-hidden className="invisible block h-0 overflow-hidden break-all">
