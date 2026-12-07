@@ -6,6 +6,11 @@ All notable changes to AngKorGit are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **Copy as diff** (#99). Select lines in a diff, right-click and pick Copy as diff
+  to copy them with their `+`, `-` and space prefixes, ready to paste into a chat or
+  a review comment. In side by side view it copies both sides of the selected rows.
+
 ### Fixed
 - Two open tabs with the same long folder name drew their parent folder hint over
   the next tab, and the active one lost its close button. The hint now stays inside

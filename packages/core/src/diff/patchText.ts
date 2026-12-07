@@ -14,6 +14,37 @@ export function patchTextOf(diff: FileDiff): string {
   return [header, ...hunks].join('\n');
 }
 
+export type PatchSelectionRow = string | DiffLine[];
+
+export function selectedLinesPatch(rows: PatchSelectionRow[]): string {
+  const out: string[] = [];
+  let deletions: string[] = [];
+  let additions: string[] = [];
+  const flush = () => {
+    out.push(...deletions, ...additions);
+    deletions = [];
+    additions = [];
+  };
+  for (const row of rows) {
+    if (typeof row === 'string') {
+      flush();
+      out.push(row);
+      continue;
+    }
+    for (const line of row) {
+      const text = `${LINE_PREFIX[line.kind]}${line.content}`;
+      if (line.kind === 'deletion') deletions.push(text);
+      else if (line.kind === 'addition') additions.push(text);
+      else {
+        flush();
+        out.push(text);
+      }
+    }
+  }
+  flush();
+  return out.join('\n');
+}
+
 export function patchTextOfAll(diffs: FileDiff[]): string {
   return diffs.map(patchTextOf).join('\n\n');
 }

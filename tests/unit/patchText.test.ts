@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hasReviewableText, patchTextOf, patchTextOfAll, type FileDiff } from '@angkorgit/core';
+import { hasReviewableText, patchTextOf, patchTextOfAll, selectedLinesPatch, type DiffLine, type FileDiff } from '@angkorgit/core';
 
 function diffOf(overrides: Partial<FileDiff> = {}): FileDiff {
   return {
@@ -69,5 +69,35 @@ describe('hasReviewableText', () => {
     expect(hasReviewableText(diffOf({ isImage: true }))).toBe(false);
     expect(hasReviewableText(diffOf({ hunks: [] }))).toBe(false);
     expect(hasReviewableText(diffOf({ hunks: [{ ...diffOf().hunks[0], lines: [] }] }))).toBe(false);
+  });
+});
+
+describe('selectedLinesPatch', () => {
+  const context = (content: string): DiffLine => ({ kind: 'context', oldLineNo: 1, newLineNo: 1, content });
+  const deletion = (content: string): DiffLine => ({ kind: 'deletion', oldLineNo: 1, newLineNo: null, content });
+  const addition = (content: string): DiffLine => ({ kind: 'addition', oldLineNo: null, newLineNo: 1, content });
+
+  it('prefixes every selected line in inline order', () => {
+    expect(
+      selectedLinesPatch([[context('impl A {')], [deletion('    fn old()')], [addition('    fn new()')], [context('}')]]),
+    ).toBe(' impl A {\n-    fn old()\n+    fn new()\n }');
+  });
+
+  it('puts the deletions of side by side rows before their additions', () => {
+    expect(
+      selectedLinesPatch([
+        [context('a')],
+        [deletion('b1'), addition('b2')],
+        [deletion('c1'), addition('c2')],
+        [addition('d2')],
+        [context('e')],
+      ]),
+    ).toBe(' a\n-b1\n-c1\n+b2\n+c2\n+d2\n e');
+  });
+
+  it('keeps a hunk header that falls inside the selection', () => {
+    expect(selectedLinesPatch([[deletion('x')], '@@ -10,2 +10,2 @@', [addition('y')]])).toBe(
+      '-x\n@@ -10,2 +10,2 @@\n+y',
+    );
   });
 });

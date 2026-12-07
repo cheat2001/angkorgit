@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
-import type { DiffLine } from '@angkorgit/core';
+import { selectedLinesPatch, type DiffLine, type PatchSelectionRow } from '@angkorgit/core';
 import type { FlatRow } from './VirtualDiff';
 import { PANE_SELECTOR, panControllers } from './pan';
 
@@ -41,13 +41,23 @@ const ROW_SELECTOR = '[data-diff-row]';
 const START_SENTINEL = '[data-diff-sentinel="start"]';
 const END_SENTINEL = '[data-diff-sentinel="end"]';
 
-const readers = new WeakMap<HTMLElement, () => string | null>();
+interface SelectionReader {
+  text: () => string | null;
+  patch: () => string | null;
+}
+
+const readers = new WeakMap<HTMLElement, SelectionReader>();
 const EDGE_PAN_MIN = 4;
 const EDGE_PAN_MAX = 40;
 
 export function diffSelectionText(scroller: HTMLElement | null): string | null {
   if (!scroller) return null;
-  return readers.get(scroller)?.() ?? null;
+  return readers.get(scroller)?.text() ?? null;
+}
+
+export function diffSelectionPatch(scroller: HTMLElement | null): string | null {
+  if (!scroller) return null;
+  return readers.get(scroller)?.patch() ?? null;
 }
 
 function elementOf(node: Node | null): Element | null {
@@ -256,6 +266,31 @@ export function selectedDiffText(rows: FlatRow[], selection: LogicalSelection): 
   return out.join('\n');
 }
 
+function patchRowOf(row: FlatRow | undefined): PatchSelectionRow | null {
+  if (!row) return null;
+  if (row.kind === 'header') return row.header;
+  if (row.kind === 'line') return [row.line];
+  if (row.left && row.left === row.right) return [row.left];
+  return [row.left, row.right].filter((line): line is DiffLine => !!line);
+}
+
+export function selectedDiffPatch(rows: FlatRow[], selection: LogicalSelection): string | null {
+  const { anchor, focus } = selection;
+  if (anchor.layer !== focus.layer) return null;
+  const backwards =
+    focus.row < anchor.row || (focus.row === anchor.row && focus.offset < anchor.offset);
+  const start = backwards ? focus : anchor;
+  const end = backwards ? anchor : focus;
+  const last = end.row > start.row && end.offset === 0 ? end.row - 1 : end.row;
+  const picked: PatchSelectionRow[] = [];
+  for (let i = start.row; i <= last; i++) {
+    const row = patchRowOf(rows[i]);
+    if (row) picked.push(row);
+  }
+  const patch = selectedLinesPatch(picked);
+  return patch ? patch : null;
+}
+
 const isEditable = (el: Element | null): boolean =>
   !!el &&
   (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || (el as HTMLElement).isContentEditable);
@@ -419,7 +454,10 @@ export function useStableSelection(
     };
 
     const root = scrollRef.current;
-    if (root) readers.set(root, read);
+    const patch = () =>
+      logical.current ? selectedDiffPatch(rowsRef.current, logical.current) : null;
+    const reader: SelectionReader = { text: read, patch };
+    if (root) readers.set(root, reader);
     document.addEventListener('selectionchange', onSelectionChange);
     document.addEventListener('mousedown', onMouseDown, true);
     document.addEventListener('mousemove', onMouseMove, true);
@@ -428,7 +466,7 @@ export function useStableSelection(
     document.addEventListener('copy', onCopy);
     return () => {
       stopEdgePan();
-      if (root && readers.get(root) === read) readers.delete(root);
+      if (root && readers.get(root) === reader) readers.delete(root);
       document.removeEventListener('selectionchange', onSelectionChange);
       document.removeEventListener('mousedown', onMouseDown, true);
       document.removeEventListener('mousemove', onMouseMove, true);

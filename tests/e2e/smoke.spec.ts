@@ -2944,6 +2944,97 @@ test('searching saved account repositories loads the remaining pages until the l
     .toHaveText('temple-labs/recent-apitemple-labs/paymentstemple-labs/old-archive');
 });
 
+test('Copy as diff copies the selected lines with their +, - and space prefixes', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async (text: string) => void ((window as unknown as { __copied: string }).__copied = text) },
+    });
+  });
+  await page.addInitScript(() => {
+    (window as unknown as { __kind: (row: HTMLElement) => string }).__kind = (row) => {
+      const pane = row.closest('[data-diff-pane]')!;
+      const bg = [...pane.querySelectorAll<HTMLElement>('[aria-hidden] > div')].find(
+        (el) => el.style.transform === row.style.transform,
+      );
+      const cls = bg?.className ?? '';
+      return cls.includes('bg-diff-add-row') ? '+' : cls.includes('bg-diff-del-row') ? '-' : ' ';
+    };
+  });
+  await page.goto('/');
+  await page.getByText('angkorgit', { exact: true }).first().click();
+  await page.getByText('palette-seed.sql').first().click();
+  await page.waitForSelector('[data-diff-layer] [data-diff-row]', { timeout: 10_000 });
+  await page.waitForTimeout(500);
+  const copied = () => page.evaluate(() => (window as unknown as { __copied: string }).__copied);
+
+  const firstChange = await page.evaluate(() => {
+    const rows = [...document.querySelectorAll<HTMLElement>('[data-diff-layer] > [data-diff-row]')];
+    const changed = rows.find((row) => (window as unknown as { __kind: (row: HTMLElement) => string }).__kind(row) !== ' ');
+    return Number(changed!.dataset.diffRow);
+  });
+  const rowsText = await page.evaluate(
+    (first) =>
+      [first - 2, first - 1, first, first + 1, first + 2].map((index) => {
+        const row = document.querySelector<HTMLElement>(`[data-diff-layer] > [data-diff-row="${index}"]`)!;
+        const prefix = (window as unknown as { __kind: (row: HTMLElement) => string }).__kind(row);
+        return `${prefix}${row.textContent}`;
+      }),
+    firstChange,
+  );
+  const rowBox = async (index: number) =>
+    (await page.locator(`[data-diff-layer] > [data-diff-row="${index}"]`).boundingBox())!;
+  const start = await rowBox(firstChange - 2);
+  const end = await rowBox(firstChange + 2);
+  await page.mouse.move(start.x + 2, start.y + start.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(end.x + 40, end.y + end.height / 2, { steps: 6 });
+  await page.mouse.up();
+  await page.mouse.click(start.x + 20, start.y + start.height / 2 + start.height, { button: 'right' });
+  await page.getByRole('menuitem', { name: 'Copy as diff' }).click();
+  await expect(page.getByText('Copied as diff')).toBeVisible();
+  expect(await copied()).toBe(rowsText.join('\n'));
+  expect(rowsText.some((line) => /^[+-]/.test(line))).toBe(true);
+
+  await page.mouse.click(start.x + 20, start.y + start.height / 2);
+  await page.mouse.click(start.x + 20, start.y + start.height / 2, { button: 'right' });
+  await expect(page.getByRole('menuitem', { name: 'Copy line' })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: 'Copy as diff' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  await page.getByRole('button', { name: 'Side-by-side diff' }).click();
+  await page.waitForSelector('[data-diff-pane="new"] [data-diff-layer] [data-diff-row]');
+  await page.waitForTimeout(300);
+  await page.keyboard.press('n');
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        [...document.querySelectorAll<HTMLElement>('[data-diff-pane="new"] [data-diff-layer] > [data-diff-row]')].some(
+          (row) => (window as unknown as { __kind: (row: HTMLElement) => string }).__kind(row) === '+',
+        ),
+      ),
+    )
+    .toBe(true);
+  await page.waitForTimeout(700);
+  const pair = await page.evaluate(() => {
+    const rows = [...document.querySelectorAll<HTMLElement>('[data-diff-pane="new"] [data-diff-layer] > [data-diff-row]')];
+    const changed = rows.find((row) => (window as unknown as { __kind: (row: HTMLElement) => string }).__kind(row) === '+')!;
+    const index = Number(changed.dataset.diffRow);
+    const old = document.querySelector<HTMLElement>(`[data-diff-pane="old"] [data-diff-layer] > [data-diff-row="${index}"]`);
+    return { index, added: changed.textContent, removed: old && (window as unknown as { __kind: (row: HTMLElement) => string }).__kind(old) === '-' ? old.textContent : null };
+  });
+  const newRow = page.locator(`[data-diff-pane="new"] [data-diff-layer] > [data-diff-row="${pair.index}"]`);
+  const box = (await newRow.boundingBox())!;
+  await page.mouse.move(box.x + 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 120, box.y + box.height / 2, { steps: 4 });
+  await page.mouse.up();
+  await page.mouse.click(box.x + 20, box.y + box.height / 2, { button: 'right' });
+  await page.getByRole('menuitem', { name: 'Copy as diff' }).click();
+  expect(pair.removed).not.toBeNull();
+  expect(await copied()).toBe(`-${pair.removed}\n+${pair.added}`);
+});
+
 test('a diff selection keeps its lines after scrolling away and back', async ({ page }) => {
   await page.goto('/');
   await page.getByText('angkorgit', { exact: true }).first().click();

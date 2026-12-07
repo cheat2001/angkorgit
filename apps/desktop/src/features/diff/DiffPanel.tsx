@@ -2,7 +2,7 @@ import { toastActionError } from '../../components/actionError';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { toast } from 'sonner';
-import { ChevronLeft, ChevronRight, Copy, FileText, History, MapPin, Minus, Plus, SearchCheck, Space, Sparkles, TextSelect, Trash2, UserRoundSearch, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Copy, FileDiff as FileDiffIcon, FileText, History, MapPin, Minus, Plus, SearchCheck, Space, Sparkles, TextSelect, Trash2, UserRoundSearch, X } from 'lucide-react';
 import type { CommitFileInfo, FileDiff } from '@angkorgit/core';
 import { aiCapabilities, hasCommittedHistory, hasReviewableText, hashText, locateDiffLine, patchTextOf, PROJECT_REVIEW_FILE } from '@angkorgit/core';
 import {
@@ -39,7 +39,7 @@ import { DiffViewer } from './DiffViewer';
 import { wrapUnavailable, type SearchRanges } from './diffShared';
 import { scrollDiffToLine, useDiffFind } from './diffSearch';
 import { useDiffSelectAll } from './diffCopy';
-import { diffSelectionText } from './diffSelection';
+import { diffSelectionPatch, diffSelectionText } from './diffSelection';
 import { changeBlocks, DiffMinimap, scrollToFraction } from './DiffMinimap';
 import { ChangeNavButtons, useChangeJump } from './changeNav';
 import { DiffLayoutToggle, DiffViewControls, MenuNote } from './DiffViewControls';
@@ -98,6 +98,7 @@ export function DiffPanel({ target }: { target: CenterDiffTarget }) {
     y: number;
     info: LineMenuInfo;
     selection: string;
+    patch: string | null;
     ranges: Range[];
     location: string | null;
   } | null>(null);
@@ -705,6 +706,7 @@ export function DiffPanel({ target }: { target: CenterDiffTarget }) {
                 y: e.clientY,
                 info,
                 selection: diffSelectionText(scrollRef.current) ?? window.getSelection()?.toString() ?? '',
+                patch: diffSelectionPatch(scrollRef.current),
                 location: menuLocation(e, info, diff),
                 ranges: captureSelectionRanges(),
               });
@@ -840,6 +842,17 @@ export function DiffPanel({ target }: { target: CenterDiffTarget }) {
                 }}
               >
                 <Copy /> Copy
+              </DropdownMenuItem>
+            )}
+            {lineMenu.selection && lineMenu.patch && (
+              <DropdownMenuItem
+                data-copy-as-diff
+                onClick={() => {
+                  void navigator.clipboard.writeText(lineMenu.patch ?? '');
+                  toast.success('Copied as diff');
+                }}
+              >
+                <FileDiffIcon /> Copy as diff
               </DropdownMenuItem>
             )}
             <DropdownMenuItem

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { motion } from 'framer-motion';
 import { toast } from 'sonner';
-import { Columns2, Copy, FileCheck, FileText, GitCommitHorizontal, History, MapPin, MousePointerClick, Pencil, Rows3, TextSelect, UserRoundSearch, WholeWord, WrapText, X } from 'lucide-react';
+import { Columns2, Copy, FileDiff as FileDiffIcon, FileCheck, FileText, GitCommitHorizontal, History, MapPin, MousePointerClick, Pencil, Rows3, TextSelect, UserRoundSearch, WholeWord, WrapText, X } from 'lucide-react';
 import type { CommitInfo, FileDiff } from '@angkorgit/core';
 import {
   Badge,
@@ -32,7 +32,7 @@ import { ChangeNavButtons, useChangeJump } from '@/features/diff/changeNav';
 import { BlameView } from '@/features/blame/BlameView';
 import { useDiffFind } from '@/features/diff/diffSearch';
 import { useDiffSelectAll } from '@/features/diff/diffCopy';
-import { diffSelectionText } from '@/features/diff/diffSelection';
+import { diffSelectionPatch, diffSelectionText } from '@/features/diff/diffSelection';
 import type { LineMenuInfo } from '@/features/diff/VirtualDiff';
 import { menuLocation } from '@/features/diff/lineLocation';
 
@@ -133,6 +133,7 @@ export function FileHistoryPanel({ file }: { file: string }) {
     y: number;
     info: LineMenuInfo;
     selection: string;
+    patch: string | null;
     ranges: Range[];
     location: string | null;
   } | null>(null);
@@ -485,6 +486,7 @@ export function FileHistoryPanel({ file }: { file: string }) {
                     y: e.clientY,
                     info,
                     selection: diffSelectionText(scrollRef.current) ?? window.getSelection()?.toString() ?? '',
+                    patch: diffSelectionPatch(scrollRef.current),
                     location: menuLocation(e, info, diff),
                     ranges: captureSelectionRanges(),
                   });
@@ -559,6 +561,17 @@ export function FileHistoryPanel({ file }: { file: string }) {
                 }}
               >
                 <Copy /> Copy
+              </DropdownMenuItem>
+            )}
+            {lineMenu.selection && lineMenu.patch && (
+              <DropdownMenuItem
+                data-copy-as-diff
+                onClick={() => {
+                  void navigator.clipboard.writeText(lineMenu.patch ?? '');
+                  toast.success('Copied as diff');
+                }}
+              >
+                <FileDiffIcon /> Copy as diff
               </DropdownMenuItem>
             )}
             <DropdownMenuItem
