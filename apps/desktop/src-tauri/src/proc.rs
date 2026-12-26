@@ -32,6 +32,71 @@ mod tests {
         }
     }
 
+    fn outside_test_modules(text: &str) -> Vec<(usize, &str)> {
+        let mut kept = Vec::new();
+        let mut skipping = false;
+        let mut opened = false;
+        let mut depth = 0i64;
+        for (index, line) in text.lines().enumerate() {
+            if !skipping && line.trim() == "#[cfg(test)]" {
+                skipping = true;
+                opened = false;
+                depth = 0;
+                continue;
+            }
+            if skipping {
+                for c in line.chars() {
+                    match c {
+                        '{' => {
+                            depth += 1;
+                            opened = true;
+                        }
+                        '}' => depth -= 1,
+                        _ => {}
+                    }
+                }
+                if (opened && depth <= 0) || (!opened && line.trim_end().ends_with(';')) {
+                    skipping = false;
+                }
+                continue;
+            }
+            kept.push((index, line));
+        }
+        kept
+    }
+
+    #[test]
+    fn no_production_code_launches_cmd() {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        rust_sources(&src, &mut files);
+        let mut offenders = Vec::new();
+        for file in files {
+            let text = std::fs::read_to_string(&file).expect("read source");
+            for (index, line) in outside_test_modules(&text) {
+                let lower = line.to_ascii_lowercase();
+                if lower.contains("hidden(\"cmd\")") || lower.contains("hidden(\"cmd.exe\")") {
+                    offenders.push(format!("{}:{}", file.display(), index + 1));
+                }
+            }
+        }
+        assert!(
+            offenders.is_empty(),
+            "cmd.exe re-parses its command line, so a path holding & or % runs commands: {}",
+            offenders.join(", ")
+        );
+    }
+
+    #[test]
+    fn test_modules_are_left_out_of_the_cmd_scan() {
+        let text = "fn a() {}\n#[cfg(test)]\nmod tests {\n    fn b() { hidden(\"cmd\"); }\n}\nfn c() { hidden(\"cmd\"); }\n";
+        let kept: Vec<usize> = outside_test_modules(text)
+            .into_iter()
+            .map(|(index, _)| index)
+            .collect();
+        assert_eq!(kept, vec![0, 5]);
+    }
+
     #[test]
     fn every_spawn_goes_through_hidden() {
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");

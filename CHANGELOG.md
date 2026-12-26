@@ -18,6 +18,11 @@ All notable changes to AngKorGit are documented here. The format follows
 - The Commit button's tooltip says "Write a summary to commit" when the summary is
   the only thing missing, instead of just "Commit" on a disabled button (#92).
 
+### Security
+- On Windows, Open in external app went through `cmd /C start`, so a file in a
+  repository with `&` or `%` in its name could run commands when you opened it. Files
+  now open through the system shell API and never through cmd.
+
 ## [0.29.0] — 2026-12-06
 
 The clone release. The clone dialog now lists the repositories from the accounts you

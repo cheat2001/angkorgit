@@ -407,28 +407,35 @@ pub async fn write_file(path: String, file: String, content: String) -> AppResul
 #[tauri::command]
 pub async fn open_path(path: String) -> AppResult<()> {
     blocking(move || {
-        let status = {
-            #[cfg(target_os = "macos")]
-            {
-                crate::proc::hidden("open").arg(&path).status()
-            }
-            #[cfg(target_os = "windows")]
-            {
-                crate::proc::hidden("cmd")
-                    .args(["/C", "start", "", &path])
-                    .status()
-            }
-            #[cfg(all(unix, not(target_os = "macos")))]
-            {
-                crate::proc::hidden("xdg-open").arg(&path).status()
-            }
-        }?;
-        if !status.success() {
-            return Err(crate::error::AppError::other("could not open path"));
+        #[cfg(target_os = "windows")]
+        {
+            tauri_plugin_opener::open_path(&path, None::<&str>)
+                .map_err(|_| crate::error::AppError::other("could not open path"))
         }
-        Ok(())
+        #[cfg(not(target_os = "windows"))]
+        {
+            open_with_system(&path)
+        }
     })
     .await
+}
+
+#[cfg(not(target_os = "windows"))]
+fn open_with_system(path: &str) -> AppResult<()> {
+    let status = {
+        #[cfg(target_os = "macos")]
+        {
+            crate::proc::hidden("open").arg(path).status()
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            crate::proc::hidden("xdg-open").arg(path).status()
+        }
+    }?;
+    if !status.success() {
+        return Err(crate::error::AppError::other("could not open path"));
+    }
+    Ok(())
 }
 
 #[tauri::command]
