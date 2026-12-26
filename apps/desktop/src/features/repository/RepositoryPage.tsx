@@ -16,6 +16,7 @@ import { InteractiveRebaseDialog } from '@/features/graph/InteractiveRebaseDialo
 import { DiffPanel } from '@/features/diff/DiffPanel';
 import { AllChangesView } from '@/features/diff/AllChangesView';
 import { EditorPanel, editorCloseShortcut } from '@/features/editor/EditorPanel';
+import { unsavedEditorFile } from '@/features/editor/draftStore';
 import { commitShortcut } from '@/features/commit/WorkingCopyPanel';
 import { FileHistoryPanel } from '@/features/history/FileHistoryPanel';
 import { Inspector } from '@/features/inspector/Inspector';
@@ -112,7 +113,9 @@ export function RepositoryPage() {
     useGraph.getState().select(null);
     const ui = useUi.getState();
     ui.closeCenterDiff();
-    ui.closeEditor();
+    const unsaved = unsavedEditorFile(repoPath);
+    if (unsaved) ui.openEditor(unsaved);
+    else ui.closeEditor();
     ui.closeFileHistory();
     ui.selectFile(null);
     ui.openConflict(null);
@@ -386,7 +389,7 @@ export function RepositoryPage() {
                   <CommitGraph key={repo.path} />
                 </div>
                 {centerEditor ? (
-                  <EditorPanel key={centerEditor} file={centerEditor} />
+                  <EditorPanel key={`${repo.path}\n${centerEditor}`} file={centerEditor} />
                 ) : centerDiff ? (
                   diffLayout === 'all' && centerDiff.oid && !centerDiff.unchanged && !centerDiff.stash ? (
                     <AllChangesView key={`${centerDiff.base ?? ''}..${centerDiff.oid}`} target={{ ...centerDiff, oid: centerDiff.oid }} />

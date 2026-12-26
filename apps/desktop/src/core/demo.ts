@@ -868,6 +868,19 @@ export function demoFileContents(file: string): FileDiff {
   };
 }
 
+const demoFiles = new Map<string, string>();
+
+export function demoReadFile(file: string): string {
+  return demoFiles.get(file) ?? `demo contents of ${file}\n`;
+}
+
+export function demoWriteFile(file: string, content: string, expected: string | null): void {
+  if (expected !== null && expected !== demoReadFile(file)) {
+    throw { code: 'file_changed', message: `${file} changed on disk since you opened it` };
+  }
+  demoFiles.set(file, content);
+}
+
 export function demoPullPreview(scenario: 'conflicts' | 'local' | null, remote: string): PullPreview {
   const source = `${remote}/main`;
   if (scenario === 'conflicts') {

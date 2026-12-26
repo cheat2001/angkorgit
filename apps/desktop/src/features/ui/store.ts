@@ -276,18 +276,19 @@ export const useUi = create<UiState>()(
   setFullFileDiff: (fullFileDiff) => set({ fullFileDiff }),
   setWrapLines: (wrapLines) => set({ wrapLines }),
   selectFile: (selectedFile) => set({ selectedFile }),
-  openCenterDiff: (centerDiff) => set({ centerDiff, sidebarHiddenForDiff: true }),
+  openCenterDiff: (centerDiff) => set({ centerDiff, centerEditor: null, sidebarHiddenForDiff: true }),
   closeCenterDiff: () => set({ centerDiff: null, sidebarHiddenForDiff: false }),
   openEditor: (centerEditor) => set({ centerEditor }),
   closeEditor: () => set({ centerEditor: null }),
   openFileHistory: (centerFileHistory) =>
-    set({ centerFileHistory, fileHistoryPreset: null, centerDiff: null, sidebarHiddenForDiff: false }),
+    set({ centerFileHistory, fileHistoryPreset: null, centerDiff: null, centerEditor: null, sidebarHiddenForDiff: false }),
   closeFileHistory: () => set({ centerFileHistory: null, fileHistoryPreset: null }),
   openBlame: (file, rev = null) =>
     set({
       centerFileHistory: file,
       fileHistoryPreset: { pane: 'blame', rev },
       centerDiff: null,
+      centerEditor: null,
       sidebarHiddenForDiff: false,
     }),
   clearFileHistoryPreset: () => set({ fileHistoryPreset: null }),

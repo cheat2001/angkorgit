@@ -4695,3 +4695,62 @@ test('two selected commits can be compared with the same file list and diff pane
   await expect(page.getByRole('menuitem', { name: 'Compare these commits' })).toHaveCount(0);
   await page.keyboard.press('Escape');
 });
+
+const editDemoFile = async (page: Page, name: string) => {
+  await page.getByText(name).first().click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Edit file' }).click();
+  await expect(page.getByLabel(/^Contents of /)).toBeVisible();
+};
+
+test('the editor asks before overwriting a file that changed on disk', async ({ page }) => {
+  await page.goto('/');
+  await page.getByText('angkorgit', { exact: true }).first().click();
+  await editDemoFile(page, 'palette-seed.sql');
+  const editor = page.getByLabel(/^Contents of /);
+  const save = page.getByRole('button', { name: 'Save', exact: true });
+
+  await editor.fill('mine\n');
+  await page.evaluate(() => localStorage.setItem('angkorgit-demo-file-changed', '1'));
+  await save.click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText('File changed on disk')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(editor).toHaveValue('mine\n');
+  await expect(page.getByText('unsaved', { exact: true })).toBeVisible();
+
+  await save.click();
+  await dialog.getByRole('button', { name: 'Overwrite' }).click();
+  await expect(page.getByText('unsaved', { exact: true })).not.toBeVisible();
+  await page.getByRole('button', { name: 'Close editor' }).click();
+  await editDemoFile(page, 'palette-seed.sql');
+  await expect(editor).toHaveValue('mine\n');
+});
+
+test('unsaved editor text survives opening a diff and switching repositories', async ({ page }) => {
+  await page.goto('/');
+  await page.getByText('angkorgit', { exact: true }).first().click();
+  await editDemoFile(page, 'palette-seed.sql');
+  const editor = page.getByLabel(/^Contents of /);
+  await editor.fill('half finished');
+
+  await page.getByText('Architecture.md').first().click();
+  await expect(page.getByRole('button', { name: 'Close diff' })).toBeVisible();
+  await expect(page.getByText('Unsaved edits to palette-seed.sql are kept')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await editDemoFile(page, 'palette-seed.sql');
+  await expect(editor).toHaveValue('half finished');
+
+  await page.keyboard.press('ControlOrMeta+p');
+  await page.getByPlaceholder(/^Search recent repositories/).fill('temple-ui');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('[role=tab][aria-selected=true]')).toContainText('temple-ui');
+  await expect(editor).not.toBeVisible();
+  await page.keyboard.press('ControlOrMeta+1');
+  await expect(editor).toHaveValue('half finished');
+
+  await page.getByRole('button', { name: 'Close editor' }).click();
+  await page.getByRole('button', { name: 'Close without saving' }).click();
+  await expect(editor).not.toBeVisible();
+  await editDemoFile(page, 'palette-seed.sql');
+  await expect(editor).not.toHaveValue('half finished');
+});

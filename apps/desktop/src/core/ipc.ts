@@ -264,6 +264,18 @@ function demoHooksInWorktree(): boolean {
 const DEMO_PUSH_REJECTED = 'angkorgit-demo-push-rejected';
 const DEMO_CHECKOUT = 'angkorgit-demo-checkout';
 
+const DEMO_FILE_CHANGED = 'angkorgit-demo-file-changed';
+
+function demoFileChanged(): boolean {
+  try {
+    const changed = localStorage.getItem(DEMO_FILE_CHANGED) === '1';
+    localStorage.removeItem(DEMO_FILE_CHANGED);
+    return changed;
+  } catch {
+    return false;
+  }
+}
+
 function demoCheckoutMovesHead(): boolean {
   try {
     return localStorage.getItem(DEMO_CHECKOUT) === '1';
@@ -527,12 +539,15 @@ export const ipc = {
     return invoke('discard_line', { path, file, kind, lineNo });
   },
   async readFile(path: string, file: string): Promise<string> {
-    if (!isTauri()) return '// demo mode — editing is available in the desktop app\n';
+    if (!isTauri()) return demo.demoReadFile(file);
     return invoke('read_file', { path, file });
   },
-  async writeFile(path: string, file: string, content: string): Promise<void> {
-    if (!isTauri()) return;
-    return invoke('write_file', { path, file, content });
+  async writeFile(path: string, file: string, content: string, expected: string | null): Promise<void> {
+    if (!isTauri()) {
+      if (demoFileChanged()) demo.demoWriteFile(file, 'edited somewhere else\n', null);
+      return demo.demoWriteFile(file, content, expected);
+    }
+    return invoke('write_file', { path, file, content, expected });
   },
   async openPath(target: string): Promise<void> {
     if (!isTauri()) return;
