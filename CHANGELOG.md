@@ -22,6 +22,9 @@ All notable changes to AngKorGit are documented here. The format follows
 - On Windows, Open in external app went through `cmd /C start`, so a file in a
   repository with `&` or `%` in its name could run commands when you opened it. Files
   now open through the system shell API and never through cmd.
+- Saved accounts are no longer offered to `http://` remotes. Fetch, pull and push
+  used to pick the token by host alone, so an `http://` remote on a connected host
+  got it in clear text.
 
 ## [0.29.0] — 2026-12-06
 

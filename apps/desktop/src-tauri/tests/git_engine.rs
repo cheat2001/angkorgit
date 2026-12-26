@@ -205,6 +205,111 @@ fn saved_account_clone_looks_up_the_exact_keychain_entry_and_writes_a_local_bind
     );
 }
 
+#[test]
+fn a_saved_account_token_is_never_offered_to_a_plain_http_remote() {
+    const CHILD: &str = "ANGKORGIT_TEST_PLAIN_HTTP_ACCOUNT";
+    if std::env::var_os(CHILD).is_none() {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "a_saved_account_token_is_never_offered_to_a_plain_http_remote",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+
+    struct TokenKeychain;
+    impl keyring::credential::CredentialBuilderApi for TokenKeychain {
+        fn build(
+            &self,
+            _: Option<&str>,
+            _: &str,
+            _: &str,
+        ) -> keyring::Result<Box<keyring::Credential>> {
+            use keyring::credential::CredentialApi;
+            let entry = keyring::mock::MockCredential::default();
+            entry.set_password("secret-token")?;
+            Ok(Box::new(entry))
+        }
+
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+    }
+    keyring::set_default_credential_builder(Box::new(TokenKeychain));
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let host = format!("127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    std::thread::spawn({
+        let requests = requests.clone();
+        move || {
+            use std::io::{Read, Write};
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let mut head = Vec::new();
+                let mut byte = [0u8; 1];
+                while !head.ends_with(b"\r\n\r\n") {
+                    match stream.read(&mut byte) {
+                        Ok(1) => head.push(byte[0]),
+                        _ => break,
+                    }
+                }
+                requests
+                    .lock()
+                    .unwrap()
+                    .push(String::from_utf8_lossy(&head).to_string());
+                let _ = stream.write_all(
+                    b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"test\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            }
+        }
+    });
+
+    let settings = tempfile::tempdir().unwrap();
+    core::accounts::CONFIG_DIR
+        .set(settings.path().to_path_buf())
+        .unwrap();
+    std::fs::write(
+        settings.path().join("accounts.json"),
+        serde_json::to_vec(&serde_json::json!([
+            { "host": host, "username": "work", "provider": "gitlab-self", "isDefault": true }
+        ]))
+        .unwrap(),
+    )
+    .unwrap();
+    unsafe {
+        git2::opts::set_search_path(git2::ConfigLevel::Global, settings.path()).unwrap();
+    }
+    core::set_credential_prefs(None, false, false);
+
+    let repo = TempRepo::new();
+    core::remote_add(
+        repo.path(),
+        "origin",
+        &format!("http://{host}/group/project.git"),
+    )
+    .unwrap();
+    assert!(core::fetch(repo.path(), "origin", false, false).is_err());
+
+    let seen = requests.lock().unwrap().clone();
+    assert!(!seen.is_empty(), "the fetch never reached the test server");
+    assert!(
+        seen.iter()
+            .all(|request| !request.to_ascii_lowercase().contains("\r\nauthorization:")),
+        "a token went out over plain http: {seen:?}"
+    );
+}
+
 fn commit_all(repo: &TempRepo, message: &str) -> String {
     core::stage_all(repo.path()).unwrap();
     core::commit(repo.path(), message, false).unwrap().oid

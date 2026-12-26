@@ -342,7 +342,7 @@ pub(crate) fn make_callbacks<'a>() -> RemoteCallbacks<'a> {
             }
         }
         if allowed.contains(CredentialType::USER_PASS_PLAINTEXT) {
-            if let Some(host) = super::accounts::host_of_url(url) {
+            if let Some(host) = super::accounts::https_host_of_url(url) {
                 let preferred = bound_account(&host);
                 let candidates = super::accounts::candidates(&host, preferred.as_deref());
                 if let Ok(mut offered) = offered_usernames.lock() {

@@ -52,7 +52,7 @@ pub mod test_api {
     pub use crate::core::pull_preview::pull_preview;
     pub use crate::core::remote::{
         add as remote_add, checkout_remote_ref, fetch, group_update, group_update_controlled,
-        list as remote_list, pull, push, push_specs, push_tag,
+        list as remote_list, pull, push, push_specs, push_tag, set_credential_prefs,
     };
     pub use crate::core::repo::get_local_config;
     pub use crate::core::repo::{

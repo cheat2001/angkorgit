@@ -431,6 +431,14 @@ pub fn host_of_url(url: &str) -> Option<String> {
     }
 }
 
+pub fn https_host_of_url(url: &str) -> Option<String> {
+    let scheme = url.split("://").next()?;
+    if !scheme.eq_ignore_ascii_case("https") || !url.contains("://") {
+        return None;
+    }
+    host_of_url(url)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -631,5 +639,22 @@ mod tests {
             Some("github.com".to_string())
         );
         assert_eq!(host_of_url("git@github.com:a/b.git"), None);
+    }
+
+    #[test]
+    fn https_host_of_url_refuses_every_other_scheme() {
+        assert_eq!(
+            https_host_of_url("https://github.com/a/b.git"),
+            Some("github.com".to_string())
+        );
+        assert_eq!(
+            https_host_of_url("HTTPS://user@GitLab.example.com:8443/a/b.git"),
+            Some("gitlab.example.com:8443".to_string())
+        );
+        assert_eq!(https_host_of_url("http://github.com/a/b.git"), None);
+        assert_eq!(https_host_of_url("git://github.com/a/b.git"), None);
+        assert_eq!(https_host_of_url("ssh://git@github.com/a/b.git"), None);
+        assert_eq!(https_host_of_url("git@github.com:a/b.git"), None);
+        assert_eq!(https_host_of_url("https"), None);
     }
 }
