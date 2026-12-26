@@ -6,6 +6,13 @@ All notable changes to AngKorGit are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.30.0] — 2026-12-26
+
+The speed and safety release. Big repositories scroll and refresh much faster, the
+built-in editor keeps your line endings and holds on to unsaved text when you look at
+something else, and saved tokens and repository files are handled more strictly. If
+your self-hosted server only speaks HTTP, it keeps working after the update.
+
 ### Added
 - **Copy as diff** (#99). Select lines in a diff, right-click and pick Copy as diff
   to copy them with their `+`, `-` and space prefixes, ready to paste into a chat or
@@ -2069,7 +2076,8 @@ The first release. 🏛️
 - AI assistant with pluggable providers (OpenAI, Anthropic, Gemini, Ollama,
   LM Studio): commit messages, diff/conflict explanations, PR descriptions, reviews
 
-[Unreleased]: https://github.com/cheat2001/angkorgit/compare/v0.29.0...HEAD
+[Unreleased]: https://github.com/cheat2001/angkorgit/compare/v0.30.0...HEAD
+[0.30.0]: https://github.com/cheat2001/angkorgit/compare/v0.29.0...v0.30.0
 [0.29.0]: https://github.com/cheat2001/angkorgit/compare/v0.28.0...v0.29.0
 [0.28.0]: https://github.com/cheat2001/angkorgit/compare/v0.27.0...v0.28.0
 [0.27.0]: https://github.com/cheat2001/angkorgit/compare/v0.26.0...v0.27.0

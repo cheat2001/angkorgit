@@ -1,10 +1,10 @@
 # Roadmap
 
-Updated for v0.29.0 (November 2026). [CHANGELOG.md](../CHANGELOG.md) is the
+Updated for v0.30.0 (December 2026). [CHANGELOG.md](../CHANGELOG.md) is the
 authoritative record of what shipped in each release; this file tracks
 direction.
 
-## Shipped (0.1.0 → 0.29.0)
+## Shipped (0.1.0 → 0.30.0)
 
 - [x] Repository: open, clone (with progress), recents, search, repository tabs (drag to reorder)
 - [x] Commit: stage files, hunks, and individual lines; unstage, commit, amend; per-repo commit drafts; multi-select in the working copy with bulk stage/unstage/stash/discard; discard for staged files; path filter over changed files and commit files
@@ -53,6 +53,7 @@ direction.
 - [x] Readability: text that stays readable in all 16 themes, calmer diff colours with labelled header buttons, a search that can narrow the graph to its matches, smoother sideways graph scrolling with pinned avatars
 - [x] Git hooks after the fact: `post-checkout`, `post-merge` and `post-rewrite` wherever Git runs them (Pull all included), a failing one shown as a warning, Pull without hooks; pull with rebase across an upstream submodule update; staged discards under one index lock
 - [x] Clone from your connected GitHub, GitLab and Bitbucket Cloud accounts: browse and search every repository, most recently active first; Pull all leaves submodules to their parent
+- [x] Speed and safety: commit order and ahead/behind counts remembered between refreshes for large repositories, file access kept inside the repository, tokens sent over HTTPS unless a self-hosted account allows HTTP, AI CLIs started without tools they do not need, a content security policy; copy selected diff lines as a diff
 
 ## Next
 
