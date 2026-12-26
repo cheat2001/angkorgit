@@ -44,6 +44,7 @@ pub mod test_api {
         unpushed,
     };
     pub use crate::core::hooks::{repo_hooks, runner_available as hook_runner_available};
+    pub use crate::core::index_refresh::refresh as refresh_index;
     pub use crate::core::misc::{
         stash_create, stash_files, stash_list, stash_pop, stash_restore_files, tag_create,
         tag_delete, tag_list,

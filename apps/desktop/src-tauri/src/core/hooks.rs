@@ -35,7 +35,7 @@ const VERSION_TIMEOUT: Duration = Duration::from_secs(15);
 const OUTPUT_CAP: usize = 64 * 1024;
 const SHELL_PATH: &str = "/bin/sh";
 
-const REPO_ENV: &[&str] = &[
+pub(super) const REPO_ENV: &[&str] = &[
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",
     "GIT_CONFIG",
     "GIT_CONFIG_PARAMETERS",

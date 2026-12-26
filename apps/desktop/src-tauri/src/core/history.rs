@@ -1,4 +1,5 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::{Arc, Mutex};
 
 use git2::{Oid, Repository, Sort};
 
@@ -121,37 +122,112 @@ pub fn commit_info(
     }
 }
 
-fn open_walk<'r>(
-    repo: &'r Repository,
-    branch: Option<&str>,
-) -> AppResult<(git2::Revwalk<'r>, StashWalk)> {
+const REMEMBERED_ORDERS: usize = 2;
+
+#[derive(PartialEq)]
+struct OrderKey {
+    gitdir: std::path::PathBuf,
+    only: Option<Oid>,
+    tips: Vec<(String, Option<Oid>)>,
+    shallow: Option<Vec<u8>>,
+}
+
+struct Order {
+    key: OrderKey,
+    oids: Vec<Oid>,
+    stashes: HashSet<Oid>,
+}
+
+fn order_key(repo: &Repository, only: Option<Oid>) -> OrderKey {
+    let mut tips = Vec::new();
+    if only.is_none() {
+        if let Ok(refs) = repo.references() {
+            for reference in refs.flatten() {
+                let name = String::from_utf8_lossy(reference.name_bytes()).into_owned();
+                tips.push((name, reference.target()));
+            }
+        }
+        tips.sort();
+        tips.push(("HEAD".into(), repo.head().ok().and_then(|h| h.target())));
+        for entry in stash_entries(repo) {
+            tips.push(("stash".into(), Some(entry.oid)));
+        }
+    }
+    OrderKey {
+        gitdir: repo.path().to_path_buf(),
+        only,
+        tips,
+        shallow: std::fs::read(repo.commondir().join("shallow")).ok(),
+    }
+}
+
+fn walk_order(repo: &Repository, key: OrderKey) -> AppResult<Order> {
     let mut walk = repo.revwalk()?;
     walk.set_sorting(Sort::TOPOLOGICAL | Sort::TIME)?;
-    match branch {
-        Some(branch) => {
-            let reference = match super::branch::resolve_branch_ref(repo, branch) {
-                Ok(r) => r,
-                Err(_) => repo.find_reference(branch)?,
-            };
-            if let Some(oid) = reference.peel_to_commit().ok().map(|c| c.id()) {
-                walk.push(oid)?;
+    let stashes = match key.only {
+        Some(oid) => {
+            walk.push(oid)?;
+            StashWalk {
+                commits: HashSet::new(),
+                skipped: HashSet::new(),
             }
-            Ok((
-                walk,
-                StashWalk {
-                    commits: HashSet::new(),
-                    skipped: HashSet::new(),
-                },
-            ))
         }
         None => {
             let _ = walk.push_glob("refs/heads/*");
             let _ = walk.push_glob("refs/remotes/*");
             let _ = walk.push_glob("refs/tags/*");
             let _ = walk.push_head();
-            let stashes = push_stashes(repo, &mut walk);
-            Ok((walk, stashes))
+            push_stashes(repo, &mut walk)
         }
+    };
+    let oids = walk
+        .flatten()
+        .filter(|oid| !stashes.skipped.contains(oid))
+        .collect();
+    Ok(Order {
+        key,
+        oids,
+        stashes: stashes.commits,
+    })
+}
+
+fn order_from(repo: &Repository, only: Option<Oid>) -> AppResult<Arc<Order>> {
+    static ORDERS: Mutex<VecDeque<Arc<Order>>> = Mutex::new(VecDeque::new());
+    let key = order_key(repo, only);
+    if let Ok(mut orders) = ORDERS.lock() {
+        if let Some(at) = orders.iter().position(|order| order.key == key) {
+            if let Some(hit) = orders.remove(at) {
+                orders.push_front(Arc::clone(&hit));
+                return Ok(hit);
+            }
+        }
+    }
+    let order = Arc::new(walk_order(repo, key)?);
+    if let Ok(mut orders) = ORDERS.lock() {
+        orders.retain(|known| {
+            known.key.gitdir != order.key.gitdir || known.key.only != order.key.only
+        });
+        orders.push_front(Arc::clone(&order));
+        orders.truncate(REMEMBERED_ORDERS);
+    }
+    Ok(order)
+}
+
+fn commit_order(repo: &Repository, branch: Option<&str>) -> AppResult<Arc<Order>> {
+    let Some(branch) = branch else {
+        return order_from(repo, None);
+    };
+    let reference = match super::branch::resolve_branch_ref(repo, branch) {
+        Ok(reference) => reference,
+        Err(_) => repo.find_reference(branch)?,
+    };
+    match reference.peel_to_commit() {
+        Ok(commit) => order_from(repo, Some(commit.id())),
+        Err(_) => Ok(Arc::new(Order {
+            key: order_key(repo, Some(Oid::zero())),
+            oids: Vec::new(),
+            stashes: HashSet::new(),
+        })),
     }
 }
 
@@ -181,7 +257,7 @@ fn non_empty_lowercase(value: Option<&str>) -> Option<String> {
 
 pub fn list(path: &str, query: HistoryQuery) -> AppResult<HistoryPage> {
     let repo = super::repo::open(path)?;
-    let (walk, stashes) = open_walk(&repo, query.branch.as_deref())?;
+    let order = commit_order(&repo, query.branch.as_deref())?;
 
     let decorations = ref_decorations(&repo);
     let head_oid = repo.head().ok().and_then(|h| h.target());
@@ -191,18 +267,11 @@ pub fn list(path: &str, query: HistoryQuery) -> AppResult<HistoryPage> {
     let filtered = search.is_some() || author.is_some();
 
     let mut commits = Vec::with_capacity(query.limit);
-    let mut matched = 0usize;
+    let already_skipped = if filtered { 0 } else { query.skip };
+    let mut matched = already_skipped;
     let mut has_more = false;
 
-    for oid in walk.flatten() {
-        if stashes.skipped.contains(&oid) {
-            continue;
-        }
-        if !filtered && matched < query.skip {
-            matched += 1;
-            continue;
-        }
-
+    for &oid in order.oids.iter().skip(already_skipped) {
         let commit = match repo.find_commit(oid) {
             Ok(c) => c,
             Err(_) => continue,
@@ -230,7 +299,7 @@ pub fn list(path: &str, query: HistoryQuery) -> AppResult<HistoryPage> {
             break;
         }
         let mut info = commit_info(&repo, &commit, &decorations, head_oid);
-        if stashes.commits.contains(&oid) {
+        if order.stashes.contains(&oid) {
             info.parents.truncate(1);
         }
         commits.push(info);
@@ -253,21 +322,15 @@ pub fn position(path: &str, rev: &str) -> AppResult<Option<HistoryPosition>> {
     };
     let target = commit.id();
 
-    let (walk, stashes) = open_walk(&repo, None)?;
-
-    for (index, oid) in walk
-        .flatten()
-        .filter(|oid| !stashes.skipped.contains(oid))
-        .enumerate()
-    {
-        if oid == target {
-            return Ok(Some(HistoryPosition {
-                index,
-                oid: oid.to_string(),
-            }));
-        }
-    }
-    Ok(None)
+    let order = commit_order(&repo, None)?;
+    Ok(order
+        .oids
+        .iter()
+        .position(|oid| *oid == target)
+        .map(|index| HistoryPosition {
+            index,
+            oid: target.to_string(),
+        }))
 }
 
 pub fn search(path: &str, query: HistorySearchQuery) -> AppResult<HistorySearch> {
@@ -279,13 +342,9 @@ pub fn search(path: &str, query: HistorySearchQuery) -> AppResult<HistorySearch>
     if needle.is_none() && author.is_none() {
         return Ok(HistorySearch { matches, truncated });
     }
-    let (walk, stashes) = open_walk(&repo, query.branch.as_deref())?;
+    let order = commit_order(&repo, query.branch.as_deref())?;
 
-    for (index, oid) in walk
-        .flatten()
-        .filter(|oid| !stashes.skipped.contains(oid))
-        .enumerate()
-    {
+    for (index, &oid) in order.oids.iter().enumerate() {
         let Ok(commit) = repo.find_commit(oid) else {
             continue;
         };
@@ -311,34 +370,70 @@ pub fn search(path: &str, query: HistorySearchQuery) -> AppResult<HistorySearch>
     Ok(HistorySearch { matches, truncated })
 }
 
+struct PathLookup<'r> {
+    repo: &'r Repository,
+    parts: Vec<&'r str>,
+    trees: HashMap<(usize, Oid), Option<Oid>>,
+    roots: HashMap<Oid, Oid>,
+}
+
+impl PathLookup<'_> {
+    fn at_commit(&mut self, commit: Oid) -> Option<Oid> {
+        let root = match self.roots.get(&commit) {
+            Some(root) => *root,
+            None => {
+                let root = self.repo.find_commit(commit).ok()?.tree_id();
+                self.roots.insert(commit, root);
+                root
+            }
+        };
+        self.in_tree(0, root)
+    }
+
+    fn in_tree(&mut self, depth: usize, tree: Oid) -> Option<Oid> {
+        if let Some(known) = self.trees.get(&(depth, tree)) {
+            return *known;
+        }
+        let entry = self.repo.find_tree(tree).ok().and_then(|tree| {
+            tree.get_name(self.parts[depth])
+                .map(|entry| (entry.id(), entry.kind()))
+        });
+        let found = match entry {
+            Some((id, _)) if depth + 1 == self.parts.len() => Some(id),
+            Some((id, Some(git2::ObjectType::Tree))) => self.in_tree(depth + 1, id),
+            _ => None,
+        };
+        self.trees.insert((depth, tree), found);
+        found
+    }
+}
+
 pub fn file_history(path: &str, file: &str, limit: usize, skip: usize) -> AppResult<HistoryPage> {
     let repo = super::repo::open(path)?;
-    let mut walk = repo.revwalk()?;
-    walk.set_sorting(Sort::TOPOLOGICAL | Sort::TIME)?;
-    walk.push_head()?;
+    let head = repo.head()?.peel_to_commit()?.id();
+    let order = order_from(&repo, Some(head))?;
 
     let decorations = ref_decorations(&repo);
     let head_oid = repo.head().ok().and_then(|h| h.target());
-    let file_path = std::path::Path::new(file);
-    let blob_of = |commit: &git2::Commit| -> Option<Oid> {
-        commit
-            .tree()
-            .ok()?
-            .get_path(file_path)
-            .ok()
-            .map(|entry| entry.id())
+    let mut lookup = PathLookup {
+        repo: &repo,
+        parts: file.split('/').collect(),
+        trees: HashMap::new(),
+        roots: HashMap::new(),
     };
 
     let mut commits = Vec::new();
     let mut has_more = false;
     let mut matched = 0usize;
-    for oid in walk.flatten() {
+    for &oid in &order.oids {
         let Ok(commit) = repo.find_commit(oid) else {
             continue;
         };
-        let current = blob_of(&commit);
-        let parent_commit = commit.parent(0).ok();
-        let parent = parent_commit.as_ref().and_then(blob_of);
+        let current = lookup.at_commit(oid);
+        let parent = commit
+            .parent_id(0)
+            .ok()
+            .and_then(|parent| lookup.at_commit(parent));
         let changed = match (current, parent) {
             (Some(c), Some(p)) => c != p,
             (Some(_), None) => true, // added here (or root commit)

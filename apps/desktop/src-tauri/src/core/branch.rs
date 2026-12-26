@@ -29,7 +29,7 @@ pub fn list(path: &str) -> AppResult<Vec<BranchInfo>> {
                 Ok(up) => {
                     let up_name = up.name()?.map(String::from);
                     let (a, b) = match (branch.get().target(), up.get().target()) {
-                        (Some(l), Some(u)) => repo.graph_ahead_behind(l, u).unwrap_or((0, 0)),
+                        (Some(l), Some(u)) => super::repo::ahead_behind(&repo, l, u),
                         _ => (0, 0),
                     };
                     (up_name, a, b)

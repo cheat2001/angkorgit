@@ -185,7 +185,13 @@ pub async fn repo_init(app: AppHandle, path: String) -> AppResult<RepositoryInfo
 
 #[tauri::command]
 pub async fn repo_status(path: String) -> AppResult<StatusSummary> {
-    blocking(move || repo::status(&path)).await
+    blocking(move || {
+        let started = std::time::Instant::now();
+        let summary = repo::status(&path)?;
+        crate::core::index_refresh::after_status(&path, started.elapsed());
+        Ok(summary)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -1294,13 +1300,13 @@ pub fn cli_status() -> Option<crate::cli::CliToolStatus> {
 }
 
 #[tauri::command]
-pub fn cli_install() -> AppResult<crate::cli::CliToolStatus> {
-    crate::cli::install()
+pub async fn cli_install() -> AppResult<crate::cli::CliToolStatus> {
+    blocking(crate::cli::install).await
 }
 
 #[tauri::command]
-pub fn cli_uninstall() -> AppResult<()> {
-    crate::cli::uninstall()
+pub async fn cli_uninstall() -> AppResult<()> {
+    blocking(crate::cli::uninstall).await
 }
 
 #[tauri::command]

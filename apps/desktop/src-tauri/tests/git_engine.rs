@@ -8138,6 +8138,176 @@ fn worktree_add_runs_post_checkout_inside_the_new_worktree() {
     assert!(!repo.dir.join("post-checkout-ran-here").exists());
 }
 
+fn plain_history(repo: &TempRepo, skip: usize, limit: usize) -> Vec<String> {
+    core::history(
+        repo.path(),
+        core::HistoryQuery {
+            skip,
+            limit,
+            search: None,
+            author: None,
+            branch: None,
+        },
+    )
+    .unwrap()
+    .commits
+    .into_iter()
+    .map(|commit| commit.summary)
+    .collect()
+}
+
+#[test]
+fn remembered_history_order_follows_commits_branches_resets_and_stashes() {
+    let repo = TempRepo::new();
+    repo.write("a.txt", "1\n");
+    let first = commit_all(&repo, "one");
+    repo.write("a.txt", "2\n");
+    commit_all(&repo, "two");
+    assert_eq!(plain_history(&repo, 0, 10), ["two", "one"]);
+    assert_eq!(plain_history(&repo, 1, 10), ["one"]);
+
+    repo.write("a.txt", "3\n");
+    let third = commit_all(&repo, "three");
+    assert_eq!(plain_history(&repo, 0, 10), ["three", "two", "one"]);
+
+    core::branch_create(repo.path(), "side", Some(&third), false).unwrap();
+    core::reset(repo.path(), &first, "hard").unwrap();
+    assert_eq!(plain_history(&repo, 0, 10), ["three", "two", "one"]);
+    let raw = git2::Repository::open(repo.path()).unwrap();
+    raw.find_branch("side", git2::BranchType::Local)
+        .unwrap()
+        .delete()
+        .unwrap();
+    assert_eq!(plain_history(&repo, 0, 10), ["one"]);
+
+    repo.write("a.txt", "wip\n");
+    core::stash_create(repo.path(), Some("later"), false, &[]).unwrap();
+    assert_eq!(plain_history(&repo, 0, 10).len(), 2);
+    core::stash_pop(repo.path(), 0).unwrap();
+    assert_eq!(plain_history(&repo, 0, 10), ["one"]);
+}
+
+#[test]
+fn file_history_matches_git_log_through_folders_deletes_and_replacements() {
+    let repo = TempRepo::new();
+    std::fs::create_dir_all(repo.dir.join("src/deep")).unwrap();
+    repo.write("src/deep/a.txt", "1\n");
+    repo.write("other.txt", "1\n");
+    commit_all(&repo, "add");
+    repo.write("other.txt", "2\n");
+    commit_all(&repo, "unrelated");
+    repo.write("src/deep/a.txt", "2\n");
+    commit_all(&repo, "change");
+    std::fs::remove_dir_all(repo.dir.join("src/deep")).unwrap();
+    repo.write("src/deep", "a file where the folder was\n");
+    commit_all(&repo, "replace the folder");
+    std::fs::remove_file(repo.dir.join("src/deep")).unwrap();
+    std::fs::create_dir_all(repo.dir.join("src/deep")).unwrap();
+    repo.write("src/deep/a.txt", "2\n");
+    commit_all(&repo, "bring it back");
+    let ours: Vec<String> = core::file_history(repo.path(), "src/deep/a.txt", 50, 0)
+        .unwrap()
+        .commits
+        .into_iter()
+        .map(|commit| commit.summary)
+        .collect();
+    let git = Command::new("git")
+        .args(["log", "--format=%s", "--", "src/deep/a.txt"])
+        .current_dir(repo.path())
+        .output()
+        .unwrap();
+    let expected: Vec<String> = String::from_utf8_lossy(&git.stdout)
+        .lines()
+        .map(String::from)
+        .collect();
+    assert_eq!(ours, expected);
+    assert_eq!(ours.len(), 4);
+}
+
+#[test]
+fn ahead_and_behind_stay_right_while_both_sides_move() {
+    let repo = TempRepo::new();
+    repo.write("a.txt", "1\n");
+    let base = commit_all(&repo, "base");
+    let raw = git2::Repository::open(repo.path()).unwrap();
+    let head = raw.head().unwrap().shorthand().unwrap().to_string();
+    core::remote_add(repo.path(), "origin", "https://example.invalid/x.git").unwrap();
+    let track = |oid: &str| {
+        raw.reference(
+            &format!("refs/remotes/origin/{head}"),
+            git2::Oid::from_str(oid).unwrap(),
+            true,
+            "move",
+        )
+        .unwrap();
+    };
+    track(&base);
+    raw.find_branch(&head, git2::BranchType::Local)
+        .unwrap()
+        .set_upstream(Some(&format!("origin/{head}")))
+        .unwrap();
+    let counts = || {
+        let status = core::status(repo.path()).unwrap();
+        let branch = core::branches(repo.path())
+            .unwrap()
+            .into_iter()
+            .find(|b| b.is_head)
+            .unwrap();
+        assert_eq!((branch.ahead, branch.behind), (status.ahead, status.behind));
+        (status.ahead, status.behind)
+    };
+    assert_eq!(counts(), (0, 0));
+    repo.write("a.txt", "2\n");
+    let next = commit_all(&repo, "next");
+    assert_eq!(counts(), (1, 0));
+    assert_eq!(counts(), (1, 0));
+    track(&next);
+    core::reset(repo.path(), &base, "hard").unwrap();
+    assert_eq!(counts(), (0, 1));
+}
+
+#[test]
+fn refreshing_the_index_keeps_staged_work_and_yields_to_another_git() {
+    let repo = TempRepo::new();
+    repo.write("a.txt", "1\n");
+    repo.write("b.txt", "1\n");
+    commit_all(&repo, "base");
+    repo.write("b.txt", "staged\n");
+    core::stage_file(repo.path(), "b.txt").unwrap();
+    let touched = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    std::fs::File::options()
+        .write(true)
+        .open(repo.dir.join("a.txt"))
+        .unwrap()
+        .set_modified(touched)
+        .unwrap();
+    let seconds = touched
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i32;
+    let recorded = || {
+        let raw = git2::Repository::open(repo.path()).unwrap();
+        let index = raw.index().unwrap();
+        let entry = index.get_path(std::path::Path::new("a.txt"), 0).unwrap();
+        entry.mtime.seconds()
+    };
+    assert_ne!(recorded(), seconds);
+
+    let lock = repo.dir.join(".git/index.lock");
+    std::fs::write(&lock, "").unwrap();
+    core::refresh_index(repo.path());
+    assert_ne!(recorded(), seconds);
+    assert!(lock.exists());
+    std::fs::remove_file(&lock).unwrap();
+
+    assert!(core::refresh_index(repo.path()));
+    assert_eq!(recorded(), seconds);
+    let status = core::status(repo.path()).unwrap();
+    assert_eq!(status.files.len(), 1);
+    assert_eq!(status.files[0].path, "b.txt");
+    assert!(status.files[0].staged.is_some());
+}
+
 #[cfg(unix)]
 #[test]
 fn links_are_stashed_discarded_and_restored_as_links() {
@@ -8187,6 +8357,38 @@ fn a_linked_file_is_never_read_or_written_outside_the_repository() {
         secret.to_string_lossy().to_string()
     );
     assert!(core::file_contents(repo.path(), "folder/secret", None).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn refreshing_the_index_never_runs_a_command_from_the_repository_config() {
+    let repo = TempRepo::new();
+    repo.write("a.txt", "1\n");
+    repo.write(".gitattributes", "*.txt filter=planted\n");
+    commit_all(&repo, "base");
+    let marker = repo.dir.join(".git/ran");
+    let command = format!("touch '{}'; cat", marker.display());
+    let touch = |seconds: u64| {
+        std::fs::File::options()
+            .write(true)
+            .open(repo.dir.join("a.txt"))
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(seconds))
+            .unwrap();
+    };
+    let raw = git2::Repository::open(repo.path()).unwrap();
+    let mut config = raw.config().unwrap();
+
+    config.set_str("filter.planted.clean", &command).unwrap();
+    touch(3600);
+    assert!(!core::refresh_index(repo.path()));
+    assert!(!marker.exists(), "a filter from the repository config ran");
+    config.remove("filter.planted.clean").unwrap();
+
+    config.set_str("core.fsmonitor", &command).unwrap();
+    touch(7200);
+    assert!(core::refresh_index(repo.path()));
+    assert!(!marker.exists(), "the fsmonitor command ran");
 }
 
 #[test]

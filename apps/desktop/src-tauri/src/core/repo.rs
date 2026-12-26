@@ -1,4 +1,6 @@
+use std::collections::HashMap;
 use std::path::Path;
+use std::sync::{Mutex, OnceLock};
 
 use git2::{Repository, RepositoryState, StatusOptions};
 
@@ -170,6 +172,37 @@ pub fn status(path: &str) -> AppResult<StatusSummary> {
     })
 }
 
+const AHEAD_BEHIND_CAP: usize = 4096;
+
+pub fn ahead_behind(repo: &Repository, local: git2::Oid, upstream: git2::Oid) -> (usize, usize) {
+    type Counts = HashMap<(git2::Oid, git2::Oid), (usize, usize)>;
+    static KNOWN: OnceLock<Mutex<Counts>> = OnceLock::new();
+    if local == upstream {
+        return (0, 0);
+    }
+    if repo.is_shallow() {
+        return repo.graph_ahead_behind(local, upstream).unwrap_or((0, 0));
+    }
+    let known = KNOWN.get_or_init(Default::default);
+    if let Some(counts) = known
+        .lock()
+        .ok()
+        .and_then(|k| k.get(&(local, upstream)).copied())
+    {
+        return counts;
+    }
+    let Ok(counts) = repo.graph_ahead_behind(local, upstream) else {
+        return (0, 0);
+    };
+    if let Ok(mut known) = known.lock() {
+        if known.len() >= AHEAD_BEHIND_CAP {
+            known.clear();
+        }
+        known.insert((local, upstream), counts);
+    }
+    counts
+}
+
 pub fn upstream_divergence(repo: &Repository) -> (Option<String>, usize, usize) {
     let head = match repo.head() {
         Ok(h) => h,
@@ -187,7 +220,7 @@ pub fn upstream_divergence(repo: &Repository) -> (Option<String>, usize, usize) 
         .and_then(|u| u.get().target());
     match upstream_oid {
         Some(up) => {
-            let (ahead, behind) = repo.graph_ahead_behind(local_oid, up).unwrap_or((0, 0));
+            let (ahead, behind) = ahead_behind(repo, local_oid, up);
             (branch_name, ahead, behind)
         }
         None => (branch_name, 0, 0),
