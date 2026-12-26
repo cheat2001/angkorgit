@@ -29,6 +29,7 @@ import {
   filterFiles,
   foldersWithChanges,
   joinCommitMessage,
+  unwrapCommitBody,
   patchTextOfAll,
   PROJECT_REVIEW_FILE,
   splitCommitMessage,
@@ -340,7 +341,8 @@ export function CommitDetails({
       return next;
     });
   };
-  const longBody = commit.body.split('\n').length > 8 || commit.body.length > 600;
+  const shownBody = useMemo(() => unwrapCommitBody(commit.body), [commit.body]);
+  const longBody = shownBody.split('\n').length > 8 || shownBody.length > 600;
   const unpushed = useRepo((s) => s.unpushed);
   const refresh = useRepo((s) => s.refresh);
   const reloadGraph = useGraph((s) => s.reload);
@@ -892,7 +894,7 @@ export function CommitDetails({
               )}
               onDoubleClick={startEditing}
             >
-              {commit.body}
+              {shownBody}
             </pre>
             {longBody && (
               <button

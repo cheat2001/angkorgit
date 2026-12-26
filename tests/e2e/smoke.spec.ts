@@ -4842,3 +4842,14 @@ test('unsaved editor text survives opening a diff and switching repositories', a
   await editDemoFile(page, 'palette-seed.sql');
   await expect(editor).not.toHaveValue('half finished');
 });
+
+test('the commit panel joins lines that were wrapped for the terminal', async ({ page }) => {
+  await page.goto('/');
+  await page.getByText('angkorgit', { exact: true }).first().click();
+  await expect(page.locator('[data-commit-count]')).toHaveText('400 commits');
+  await page.getByText('feat(graph): virtualize commit rows').first().click();
+  const body = page.locator('pre', { hasText: 'dropped frames' });
+  await expect(body).toHaveText(
+    /on every scroll, so a long history dropped frames\.\n\n- keep the measured .* instead of asking the browser again\n- skip rows that never mounted$/,
+  );
+});

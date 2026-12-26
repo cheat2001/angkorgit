@@ -71,7 +71,7 @@ function makeCommits(count: number): CommitInfo[] {
       summary: isMerge
         ? `Merge branch 'feature/lane-${i % 5}'`
         : SUBJECTS[i % SUBJECTS.length],
-      body: i % 6 === 0 ? 'Detailed explanation of the change,\nwrapped at 72 columns.' : '',
+      body: i % 6 === 0 ? 'Rows outside the viewport were still measured on every scroll, so a long\nhistory dropped frames.\n\n- keep the measured height of a row until its content changes, instead of\n  asking the browser again\n- skip rows that never mounted' : '',
       author: { ...author, time: now - i * 5400 },
       committer: { ...author, time: now - i * 5400 },
       parents: i === count - 1 ? [] : parents,

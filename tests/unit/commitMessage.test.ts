@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { joinCommitMessage, splitCommitMessage } from '@angkorgit/core';
+import { joinCommitMessage, splitCommitMessage, unwrapCommitBody } from '@angkorgit/core';
 
 describe('splitCommitMessage', () => {
   it('separates the summary from a body after a blank line', () => {
@@ -40,5 +40,49 @@ describe('joinCommitMessage', () => {
     const message = 'fix(ui): wrap paths\n\nLong paths bled out of dialogs.\n\nFixes #2';
     const parts = splitCommitMessage(message);
     expect(joinCommitMessage(parts.summary, parts.body)).toBe(message);
+  });
+});
+
+describe('unwrapCommitBody', () => {
+  it('joins lines that were wrapped at about 72 columns and keeps paragraphs', () => {
+    expect(
+      unwrapCommitBody(
+        'Text hidden in a diff could ask an agent to use its tools. Gemini also\nrefused to start in the shared temp folder.\n\nSecond paragraph.',
+      ),
+    ).toBe(
+      'Text hidden in a diff could ask an agent to use its tools. Gemini also refused to start in the shared temp folder.\n\nSecond paragraph.',
+    );
+  });
+
+  it('keeps short lines the author broke on purpose', () => {
+    for (const body of ['one\ntwo\nthree', 'Before: 530 ms\nAfter: 19 ms', 'A short line.\nThis line is a good deal longer than the one above it.']) {
+      expect(unwrapCommitBody(body)).toBe(body);
+    }
+  });
+
+  it('joins a wrapped list item but never two items', () => {
+    expect(
+      unwrapCommitBody(
+        '- keep the measured height of a row until its content changes, instead of\n  asking the browser again\n- skip rows that never mounted\n1. a numbered item that is long enough to have been wrapped by the author\n   goes on here',
+      ),
+    ).toBe(
+      '- keep the measured height of a row until its content changes, instead of asking the browser again\n- skip rows that never mounted\n1. a numbered item that is long enough to have been wrapped by the author goes on here',
+    );
+  });
+
+  it('leaves code, quotes, headings, trailers and issue lines alone', () => {
+    const long = 'x'.repeat(70);
+    for (const body of [
+      `${long}\n    indented code`,
+      `\`\`\`\n${long}\nplain looking code\n\`\`\``,
+      `${long}\n> quoted`,
+      `${long}\n# heading`,
+      `${long}\nSigned-off-by: Ada <ada@example.com>\nReviewed-by: Bo <bo@example.com>`,
+      `${long}\nFixes #12`,
+      `${long}\n| a | b |`,
+      `${long}\nhttps://example.com/a/b`,
+    ]) {
+      expect(unwrapCommitBody(body)).toBe(body);
+    }
   });
 });
