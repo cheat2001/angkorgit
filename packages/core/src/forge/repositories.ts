@@ -118,7 +118,7 @@ async function bitbucketRepositories(
 }
 
 export async function listAccountRepositories(
-  account: { host: string; provider: string },
+  account: { host: string; provider: string; allowHttp?: boolean },
   http: HttpClient,
   cursor?: RepositoryCursor | null,
 ): Promise<AccountRepositoryPage> {
@@ -127,7 +127,8 @@ export async function listAccountRepositories(
     throw new Error('Repository browsing is unavailable for this provider.');
   }
   const { label, parseMessage, scopes } = forgeDetails[kind];
-  const origin = new URL(`https://${account.host}`).origin;
+  const scheme = account.provider === 'gitlab-self' && account.allowHttp ? 'http' : 'https';
+  const origin = new URL(`${scheme}://${account.host}`).origin;
   const get: RepositoryRequest = async (url) => {
     let response!: HttpResponse;
     try {

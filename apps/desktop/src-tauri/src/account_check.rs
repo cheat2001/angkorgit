@@ -81,7 +81,7 @@ async fn run_blocking<T: Send + 'static>(
 async fn probe(account: &AccountInfo, token: &str) -> Verdict {
     match account.provider.as_str() {
         "github" => probe_github(token).await,
-        "gitlab" | "gitlab-self" => probe_gitlab(&account.host, token).await,
+        "gitlab" | "gitlab-self" => probe_gitlab(account, token).await,
         "bitbucket" => match &account.email {
             Some(email) => probe_bitbucket(email, token).await,
             None => Verdict::Unsupported,
@@ -115,16 +115,21 @@ async fn probe_github(token: &str) -> Verdict {
     }
 }
 
-fn gitlab_api_url(host: &str, path: &str) -> String {
-    format!("https://{host}/api/v4/{path}")
+fn gitlab_api_url(account: &AccountInfo, path: &str) -> Option<reqwest::Url> {
+    accounts::account_origin(account)?
+        .join(&format!("api/v4/{path}"))
+        .ok()
 }
 
-async fn probe_gitlab(host: &str, token: &str) -> Verdict {
+async fn probe_gitlab(account: &AccountInfo, token: &str) -> Verdict {
+    let Some(url) = gitlab_api_url(account, "personal_access_tokens/self") else {
+        return Verdict::Unreachable;
+    };
     let Ok(client) = crate::http::shared_client() else {
         return Verdict::Unreachable;
     };
     let Ok(res) = client
-        .get(gitlab_api_url(host, "personal_access_tokens/self"))
+        .get(crate::http::prefer_https(url.as_str()).await)
         .header("private-token", token)
         .header("user-agent", "AngKorGit")
         .send()
@@ -157,17 +162,20 @@ async fn probe_gitlab(host: &str, token: &str) -> Verdict {
         return Verdict::Valid { expires_at };
     }
     if status == 404 {
-        return probe_gitlab_user(host, token).await;
+        return probe_gitlab_user(account, token).await;
     }
     Verdict::Unreachable
 }
 
-async fn probe_gitlab_user(host: &str, token: &str) -> Verdict {
+async fn probe_gitlab_user(account: &AccountInfo, token: &str) -> Verdict {
+    let Some(url) = gitlab_api_url(account, "user") else {
+        return Verdict::Unreachable;
+    };
     let Ok(client) = crate::http::shared_client() else {
         return Verdict::Unreachable;
     };
     match client
-        .get(gitlab_api_url(host, "user"))
+        .get(crate::http::prefer_https(url.as_str()).await)
         .header("private-token", token)
         .header("user-agent", "AngKorGit")
         .send()
@@ -201,12 +209,37 @@ async fn probe_bitbucket(email: &str, token: &str) -> Verdict {
 mod tests {
     use super::*;
 
+    fn gitlab(provider: &str, host: &str, allow_http: bool) -> AccountInfo {
+        AccountInfo {
+            host: host.into(),
+            username: "dara".into(),
+            provider: provider.into(),
+            verified: true,
+            email: None,
+            verified_at: None,
+            expires_at: None,
+            is_default: true,
+            allow_http: Some(allow_http),
+        }
+    }
+
     #[test]
-    fn gitlab_checks_only_ever_go_out_over_https() {
-        assert_eq!(
-            gitlab_api_url("gitlab.example.com:8443", "user"),
-            "https://gitlab.example.com:8443/api/v4/user"
-        );
-        assert!(gitlab_api_url("gitlab.com", "personal_access_tokens/self").starts_with("https://"));
+    fn gitlab_checks_use_http_only_for_an_account_that_allows_it() {
+        for (account, expected) in [
+            (
+                gitlab("gitlab-self", "gitlab.example.com:8443", false),
+                "https://gitlab.example.com:8443/api/v4/user",
+            ),
+            (
+                gitlab("gitlab-self", "gitlab.example.com", true),
+                "http://gitlab.example.com/api/v4/user",
+            ),
+            (
+                gitlab("gitlab", "gitlab.com", true),
+                "https://gitlab.com/api/v4/user",
+            ),
+        ] {
+            assert_eq!(gitlab_api_url(&account, "user").unwrap().as_str(), expected);
+        }
     }
 }

@@ -46,6 +46,23 @@ describe('saved account repository pages', () => {
     );
   });
 
+  it('uses http only for a self-hosted account that allows it', async () => {
+    const pageOf = async (provider: string, host: string, allowHttp: boolean) => {
+      const http = vi.fn<HttpClient>().mockResolvedValue(response([{ path_with_namespace: 'team/app' }]));
+      const result = await listAccountRepositories({ host, provider, allowHttp }, http);
+      return [http.mock.calls[0]?.[0].url.split('/api/')[0], result.repositories[0]?.cloneUrl];
+    };
+    expect(await pageOf('gitlab-self', 'gitlab.example.test', true)).toEqual([
+      'http://gitlab.example.test',
+      'http://gitlab.example.test/team/app.git',
+    ]);
+    expect(await pageOf('gitlab-self', 'gitlab.example.test', false)).toEqual([
+      'https://gitlab.example.test',
+      'https://gitlab.example.test/team/app.git',
+    ]);
+    expect((await pageOf('gitlab', 'gitlab.com', true))[0]).toBe('https://gitlab.com');
+  });
+
   it('loads one Bitbucket repository page at a time and retains pending workspaces', async () => {
     const http = vi.fn<HttpClient>()
       .mockResolvedValueOnce(response({ values: [{ workspace: { slug: 'alpha' } }, { workspace: { slug: 'beta' } }] }))

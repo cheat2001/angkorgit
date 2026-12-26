@@ -1,3 +1,7 @@
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
 use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, AppResult};
@@ -7,7 +11,7 @@ use crate::error::{AppError, AppResult};
 pub struct HttpRequest {
     pub url: String,
     pub method: String,
-    pub headers: std::collections::HashMap<String, String>,
+    pub headers: HashMap<String, String>,
     #[serde(default)]
     pub body: Option<String>,
 }
@@ -24,7 +28,7 @@ pub struct HttpResponse {
 }
 
 pub(crate) fn shared_client() -> AppResult<&'static reqwest::Client> {
-    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     if let Some(client) = CLIENT.get() {
         return Ok(client);
     }
@@ -50,9 +54,64 @@ fn same_origin_redirects() -> reqwest::redirect::Policy {
 
 fn build_client() -> reqwest::Result<reqwest::Client> {
     reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(120))
+        .timeout(Duration::from_secs(120))
         .redirect(same_origin_redirects())
         .build()
+}
+
+const HTTPS_CHECK_LIFETIME: Duration = Duration::from_secs(300);
+const HTTPS_CHECK_TIMEOUT: Duration = Duration::from_secs(3);
+
+type HttpsChecks = Mutex<HashMap<String, (bool, Instant)>>;
+
+pub(crate) async fn prefer_https(url: &str) -> String {
+    static CHECKS: OnceLock<HttpsChecks> = OnceLock::new();
+    let Some(secure) = https_twin(url) else {
+        return url.to_string();
+    };
+    let origin = secure.origin().ascii_serialization();
+    let checks = CHECKS.get_or_init(Default::default);
+    let known = checks.lock().ok().and_then(|checks| {
+        checks
+            .get(&origin)
+            .filter(|(_, at)| at.elapsed() < HTTPS_CHECK_LIFETIME)
+            .map(|(answers, _)| *answers)
+    });
+    let answers = match known {
+        Some(answers) => answers,
+        None => {
+            let answers = gitlab_answers(&secure).await;
+            if let Ok(mut checks) = checks.lock() {
+                checks.insert(origin, (answers, Instant::now()));
+            }
+            answers
+        }
+    };
+    if answers {
+        secure.into()
+    } else {
+        url.to_string()
+    }
+}
+
+fn https_twin(url: &str) -> Option<reqwest::Url> {
+    let mut url = reqwest::Url::parse(url)
+        .ok()
+        .filter(|url| url.scheme() == "http")?;
+    url.set_scheme("https").ok()?;
+    Some(url)
+}
+
+async fn gitlab_answers(url: &reqwest::Url) -> bool {
+    let (Ok(version), Ok(client)) = (url.join("/api/v4/version"), shared_client()) else {
+        return false;
+    };
+    client
+        .get(version)
+        .timeout(HTTPS_CHECK_TIMEOUT)
+        .send()
+        .await
+        .is_ok_and(|response| matches!(response.status().as_u16(), 200 | 401 | 403))
 }
 
 pub async fn request(req: HttpRequest) -> AppResult<HttpResponse> {
@@ -114,7 +173,7 @@ pub(crate) async fn request_with_client(
 mod tests {
     use super::*;
     use std::io::{Read, Write};
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     fn serve(respond: fn(&str, u16) -> String) -> (u16, Arc<Mutex<Vec<String>>>) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -149,6 +208,33 @@ mod tests {
 
     fn ok() -> String {
         "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".to_string()
+    }
+
+    #[test]
+    fn https_is_preferred_only_when_a_gitlab_answers_there() {
+        assert!(https_twin("https://git.example.test/x").is_none());
+        assert_eq!(
+            https_twin("http://git.example.test:8080/api/v4/user")
+                .unwrap()
+                .as_str(),
+            "https://git.example.test:8080/api/v4/user"
+        );
+
+        let (port, seen) = serve(|_, _| ok());
+        let url = reqwest::Url::parse(&format!("http://127.0.0.1:{port}/api/v4/user")).unwrap();
+        assert!(tauri::async_runtime::block_on(gitlab_answers(&url)));
+        let head = seen.lock().unwrap()[0].to_ascii_lowercase();
+        assert!(head.starts_with("get /api/v4/version "), "{head}");
+        assert!(!head.contains("token"), "{head}");
+
+        let (port, _) = serve(|_, _| {
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()
+        });
+        let url = reqwest::Url::parse(&format!("http://127.0.0.1:{port}/api/v4/user")).unwrap();
+        assert!(!tauri::async_runtime::block_on(gitlab_answers(&url)));
+
+        let plain = format!("http://127.0.0.1:{port}/api/v4/user");
+        assert_eq!(tauri::async_runtime::block_on(prefer_https(&plain)), plain);
     }
 
     fn get(url: String) -> HttpResponse {

@@ -29,12 +29,13 @@ import {
   SelectTrigger,
   SelectValue,
   Spinner,
+  Switch,
   cn,
 } from '@angkorgit/design-system';
 import { ipc, openExternal, type AccountCheckStatus, type HostingAccount } from '@/core/ipc';
 import { timeAgo } from '@/shared/utils';
 import { confirmDialog } from '@/components/confirm';
-import { Field, SettingCard } from './SettingCard';
+import { Field, SettingCard, SettingRow } from './SettingCard';
 
 type ProviderKind = 'github' | 'gitlab' | 'gitlab-self' | 'bitbucket' | 'other';
 
@@ -42,7 +43,7 @@ interface ProviderPreset {
   label: string;
   defaultHost: string;
   hostEditable: boolean;
-  tokenPage: (host: string) => string | null;
+  tokenPage: (host: string, scheme: 'http' | 'https') => string | null;
   tokenHint: React.ReactNode;
   usernameHint: string;
 }
@@ -85,8 +86,9 @@ const PROVIDERS: Record<ProviderKind, ProviderPreset> = {
     label: 'GitLab (self-hosted)',
     defaultHost: '',
     hostEditable: true,
-    tokenPage: (host) => (host ? `https://${host}/-/user_settings/personal_access_tokens` : null),
-    tokenHint: 'Personal access token with read_repository and write_repository. Repository browsing uses HTTPS and requires read_api.',
+    tokenPage: (host, scheme) =>
+      host ? `${scheme}://${host}/-/user_settings/personal_access_tokens` : null,
+    tokenHint: 'Personal access token with read_repository and write_repository. Add read_api to browse repositories.',
     usernameHint: 'username (detected from the token)',
   },
   bitbucket: {
@@ -128,11 +130,43 @@ function daysUntil(date: Date): number {
   return Math.ceil((date.getTime() - Date.now()) / 86_400_000);
 }
 
+const HTTPS_ONLY_HOSTS = ['github.com', 'gitlab.com', 'bitbucket.org'];
+
+function canAllowHttp(account: Pick<HostingAccount, 'host' | 'provider'>): boolean {
+  return (
+    ['gitlab-self', 'other'].includes(account.provider) &&
+    !HTTPS_ONLY_HOSTS.includes(account.host.toLowerCase().split(':')[0])
+  );
+}
+
+function confirmHttp(host: string): Promise<boolean> {
+  return confirmDialog({
+    title: 'Send this token over http?',
+    description: `Nothing sent to ${host} would be encrypted, so anyone on the same network could read your token and your code. Only allow this on a network you trust, such as your office or a VPN.`,
+    confirmLabel: 'Allow http',
+    destructive: true,
+  });
+}
+
+async function answersOverHttp(host: string): Promise<boolean> {
+  try {
+    await ipc.httpRequest({
+      url: `http://${host}/api/v4/version`,
+      method: 'GET',
+      headers: { 'user-agent': 'AngKorGit' },
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function validateToken(
   provider: ProviderKind,
   host: string,
   identity: string,
   token: string,
+  scheme: 'http' | 'https',
 ): Promise<{ login: string } | null | 'unreachable'> {
   try {
     if (provider === 'bitbucket') {
@@ -171,7 +205,7 @@ async function validateToken(
     if (provider === 'gitlab' || provider === 'gitlab-self') {
       try {
         const res = await ipc.httpRequest({
-          url: `https://${host}/api/v4/user`,
+          url: `${scheme}://${host}/api/v4/user`,
           method: 'GET',
           headers: { 'private-token': token, 'user-agent': 'AngKorGit' },
         });
@@ -352,7 +386,24 @@ export function AccountsTab() {
     try {
       let finalUsername = username.trim();
       let isVerified = false;
-      const verified = await validateToken(provider, cleanHost, finalUsername, token.trim());
+      const httpPossible = canAllowHttp({ host: cleanHost, provider });
+      let allowHttp = httpPossible && reconnecting?.allowHttp === true;
+      const validate = (scheme: 'http' | 'https') =>
+        validateToken(provider, cleanHost, finalUsername, token.trim(), scheme);
+      let verified = await validate('https');
+      if (allowHttp && verified === 'unreachable') {
+        verified = await validate('http');
+      } else if (httpPossible && !allowHttp) {
+        const httpOnly =
+          provider === 'other'
+            ? /^http:\/\//.test(host.trim())
+            : verified === 'unreachable' && (await answersOverHttp(cleanHost));
+        if (httpOnly) {
+          if (!(await confirmHttp(cleanHost))) return;
+          allowHttp = true;
+          verified = await validate('http');
+        }
+      }
       if (verified === 'unreachable') {
         toast.warning(`${cleanHost} is unreachable right now — saving without verification`);
         if (!finalUsername) throw new Error('enter a username to save without verification');
@@ -371,6 +422,7 @@ export function AccountsTab() {
         token.trim(),
         isVerified,
         email,
+        allowHttp,
       );
       setAccounts(updated);
       setToken('');
@@ -405,12 +457,27 @@ export function AccountsTab() {
     }
   };
 
+  const changeAllowHttp = async (account: HostingAccount, allowed: boolean) => {
+    if (allowed && !(await confirmHttp(account.host))) return;
+    try {
+      const updated = await ipc.accountSetAllowHttp(account.host, account.username, allowed);
+      setAccounts(updated);
+      const changed = updated.find((a) => accountKey(a) === accountKey(account));
+      if (changed) void runChecks([changed]);
+    } catch (error) {
+      toast.error(`Could not change http access: ${(error as { message?: string }).message ?? error}`);
+    }
+  };
+
   const hostCounts = accounts.reduce<Record<string, number>>((acc, a) => {
     acc[a.host] = (acc[a.host] ?? 0) + 1;
     return acc;
   }, {});
 
-  const tokenPage = preset.tokenPage(host.trim());
+  const tokenPage = preset.tokenPage(
+    host.trim().replace(/^https?:\/\//, '').replace(/\/$/, ''),
+    reconnecting?.allowHttp || /^http:\/\//.test(host.trim()) ? 'http' : 'https',
+  );
   const showForm = adding || (!loading && accounts.length === 0);
 
   const confirmRemove = async (account: HostingAccount) => {
@@ -460,62 +527,79 @@ export function AccountsTab() {
             return (
               <div
                 key={key}
-                className="flex items-center gap-3 rounded-lg border border-border-subtle bg-surface-raised/40 p-3"
+                className="rounded-lg border border-border-subtle bg-surface-raised/40 p-3"
               >
-                <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-surface text-muted">
-                  {providerIcon(account.provider)}
-                </span>
-                <div className="min-w-0 flex-1 leading-tight">
-                  <p className="flex items-center gap-2 text-sm font-medium text-foreground">
-                    <span className="truncate">{account.username}</span>
-                    <span className="truncate font-normal text-muted">@ {account.host}</span>
-                    {multi && account.isDefault && <Badge tone="neutral">default</Badge>}
-                  </p>
-                  <p className="flex flex-wrap items-center gap-x-2 text-xs text-faint">
-                    <AccountStatus account={account} check={checks[key]} />
-                    <span>· token in the system keychain</span>
-                    {account.verified && account.verifiedAt && <span>· checked {timeAgo(account.verifiedAt)}</span>}
-                  </p>
-                </div>
-                {(!account.verified || checks[key] === 'no_token' || checks[key] === 'unauthorized') && (
-                  <Button variant="secondary" size="sm" onClick={() => reconnect(account)}>
-                    <RefreshCw className="size-3.5" /> Reconnect
-                  </Button>
-                )}
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button variant="ghost" size="icon-sm" aria-label={`${account.username} on ${account.host} actions`}>
-                      <MoreHorizontal className="size-3.5" />
+                <div className="flex items-center gap-3">
+                  <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-surface text-muted">
+                    {providerIcon(account.provider)}
+                  </span>
+                  <div className="min-w-0 flex-1 leading-tight">
+                    <p className="flex items-center gap-2 text-sm font-medium text-foreground">
+                      <span className="truncate">{account.username}</span>
+                      <span className="truncate font-normal text-muted">@ {account.host}</span>
+                      {multi && account.isDefault && <Badge tone="neutral">default</Badge>}
+                    </p>
+                    <p className="flex flex-wrap items-center gap-x-2 text-xs text-faint">
+                      <AccountStatus account={account} check={checks[key]} />
+                      <span>· token in the system keychain</span>
+                      {account.verified && account.verifiedAt && <span>· checked {timeAgo(account.verifiedAt)}</span>}
+                    </p>
+                  </div>
+                  {(!account.verified || checks[key] === 'no_token' || checks[key] === 'unauthorized') && (
+                    <Button variant="secondary" size="sm" onClick={() => reconnect(account)}>
+                      <RefreshCw className="size-3.5" /> Reconnect
                     </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent
-                    align="end"
-                    onCloseAutoFocus={(e) => {
-                      if (!skipMenuRefocusRef.current) return;
-                      skipMenuRefocusRef.current = false;
-                      e.preventDefault();
-                      tokenInputRef.current?.focus();
-                    }}
-                  >
-                    {multi && !account.isDefault && (
-                      <DropdownMenuItem onClick={() => void makeDefault(account)}>
-                        <Star /> Make default for {account.host}
-                      </DropdownMenuItem>
-                    )}
-                    <DropdownMenuItem
-                      onClick={() => {
-                        skipMenuRefocusRef.current = true;
-                        reconnect(account);
+                  )}
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button variant="ghost" size="icon-sm" aria-label={`${account.username} on ${account.host} actions`}>
+                        <MoreHorizontal className="size-3.5" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent
+                      align="end"
+                      onCloseAutoFocus={(e) => {
+                        if (!skipMenuRefocusRef.current) return;
+                        skipMenuRefocusRef.current = false;
+                        e.preventDefault();
+                        tokenInputRef.current?.focus();
                       }}
                     >
-                      <RefreshCw /> Reconnect with a new token…
-                    </DropdownMenuItem>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem destructive onClick={() => void confirmRemove(account)}>
-                      <Trash2 /> Remove account…
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
+                      {multi && !account.isDefault && (
+                        <DropdownMenuItem onClick={() => void makeDefault(account)}>
+                          <Star /> Make default for {account.host}
+                        </DropdownMenuItem>
+                      )}
+                      <DropdownMenuItem
+                        onClick={() => {
+                          skipMenuRefocusRef.current = true;
+                          reconnect(account);
+                        }}
+                      >
+                        <RefreshCw /> Reconnect with a new token…
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem destructive onClick={() => void confirmRemove(account)}>
+                        <Trash2 /> Remove account…
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </div>
+                {canAllowHttp(account) && (
+                  <div className="mt-3 border-t border-border-subtle pt-2">
+                    <SettingRow
+                      title="Allow http"
+                      description="Send this token without encryption when the server has no https. Only on a network you trust."
+                      control={
+                        <Switch
+                          aria-label={`Allow http for ${account.username} on ${account.host}`}
+                          checked={account.allowHttp === true}
+                          onCheckedChange={(on) => void changeAllowHttp(account, on)}
+                        />
+                      }
+                    />
+                  </div>
+                )}
               </div>
             );
           })}

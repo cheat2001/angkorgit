@@ -1,4 +1,4 @@
-import type { EditorInfo } from './ipc';
+import type { AccountCheckResult, EditorInfo, HostingAccount } from './ipc';
 import type { AccountRepository } from '@angkorgit/core';
 import type { BlameHunk, FileBlame } from '@angkorgit/core';
 import type {
@@ -715,6 +715,48 @@ const demoPull = (
   },
   base: { ref: 'main' },
 });
+
+let demoAllowsHttp = false;
+let demoHttpDecided = false;
+
+function demoSelfHosted(): string | null {
+  return typeof localStorage === 'undefined' ? null : localStorage.getItem('angkorgit-demo-self-hosted');
+}
+
+export function demoKeepsHttp(): string | null {
+  if (demoSelfHosted() !== 'older' || demoHttpDecided) return null;
+  demoHttpDecided = true;
+  demoAllowsHttp = true;
+  return 'gitlab.example.com';
+}
+
+export function demoAccounts(): HostingAccount[] {
+  const accounts: HostingAccount[] = [
+    { host: 'github.com', username: 'demo-user', provider: 'github', verified: true, isDefault: true },
+  ];
+  if (demoSelfHosted() !== null) {
+    accounts.push({
+      host: 'gitlab.example.com',
+      username: 'demo-dev',
+      provider: 'gitlab-self',
+      verified: true,
+      isDefault: true,
+      allowHttp: demoAllowsHttp,
+    });
+  }
+  return accounts;
+}
+
+export function demoAllowHttp(host: string, username: string, allowed: boolean): HostingAccount[] {
+  if (host === 'gitlab.example.com' && username === 'demo-dev') demoAllowsHttp = allowed;
+  return demoAccounts();
+}
+
+export function demoAccountCheck(host: string, username: string): AccountCheckResult {
+  const account = demoAccounts().find((a) => a.host === host && a.username === username);
+  const blocked = account?.provider === 'gitlab-self' && !account.allowHttp;
+  return { status: blocked ? 'unreachable' : 'ok', expiresAt: null, accounts: demoAccounts() };
+}
 
 export const demoAccountRepositories: AccountRepository[] = ['demo/angkorgit', 'demo/temple-ui']
   .map((fullName) => ({ fullName, cloneUrl: `https://github.com/${fullName}.git` }));

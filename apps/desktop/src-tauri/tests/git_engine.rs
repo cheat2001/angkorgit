@@ -206,13 +206,13 @@ fn saved_account_clone_looks_up_the_exact_keychain_entry_and_writes_a_local_bind
 }
 
 #[test]
-fn a_saved_account_token_is_never_offered_to_a_plain_http_remote() {
+fn a_plain_http_remote_keeps_working_for_older_accounts_and_needs_allow_http_for_new_ones() {
     const CHILD: &str = "ANGKORGIT_TEST_PLAIN_HTTP_ACCOUNT";
     if std::env::var_os(CHILD).is_none() {
         let output = Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
-                "a_saved_account_token_is_never_offered_to_a_plain_http_remote",
+                "a_plain_http_remote_keeps_working_for_older_accounts_and_needs_allow_http_for_new_ones",
                 "--nocapture",
             ])
             .env(CHILD, "1")
@@ -279,14 +279,24 @@ fn a_saved_account_token_is_never_offered_to_a_plain_http_remote() {
     core::accounts::CONFIG_DIR
         .set(settings.path().to_path_buf())
         .unwrap();
-    std::fs::write(
-        settings.path().join("accounts.json"),
-        serde_json::to_vec(&serde_json::json!([
+    let account_file = settings.path().join("accounts.json");
+    let save_account = |extra: serde_json::Value| {
+        let mut account = serde_json::json!(
             { "host": host, "username": "work", "provider": "gitlab-self", "isDefault": true }
-        ]))
-        .unwrap(),
-    )
-    .unwrap();
+        );
+        for (key, value) in extra.as_object().unwrap() {
+            account[key] = value.clone();
+        }
+        std::fs::write(&account_file, serde_json::json!([account]).to_string()).unwrap();
+    };
+    let kept = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let heard = kept.clone();
+    assert!(core::accounts::HTTP_KEPT_LISTENER
+        .set(Box::new(move |host| heard
+            .lock()
+            .unwrap()
+            .push(host.into())))
+        .is_ok());
     unsafe {
         git2::opts::set_search_path(git2::ConfigLevel::Global, settings.path()).unwrap();
     }
@@ -299,15 +309,75 @@ fn a_saved_account_token_is_never_offered_to_a_plain_http_remote() {
         &format!("http://{host}/group/project.git"),
     )
     .unwrap();
-    assert!(core::fetch(repo.path(), "origin", false, false).is_err());
+    let fetch = || {
+        requests.lock().unwrap().clear();
+        let error = core::fetch(repo.path(), "origin", false, false)
+            .expect_err("the test server refuses every request")
+            .to_string();
+        let seen = requests.lock().unwrap().clone();
+        assert!(!seen.is_empty(), "the fetch never reached the test server");
+        let sent = seen
+            .iter()
+            .any(|request| request.to_ascii_lowercase().contains("\r\nauthorization:"));
+        (error, sent)
+    };
 
-    let seen = requests.lock().unwrap().clone();
-    assert!(!seen.is_empty(), "the fetch never reached the test server");
+    save_account(serde_json::json!({ "allowHttp": false }));
+    let (error, sent) = fetch();
+    assert!(!sent, "a token went out over plain http");
+    assert!(error.contains("Allow http"), "{error}");
+
+    core::accounts::set_allow_http(&host, "work", true).unwrap();
+    let (error, sent) = fetch();
+    assert!(sent, "the allowed account was not used: {error}");
+    assert!(!error.contains("Allow http"), "{error}");
+
+    core::accounts::set_allow_http(&host, "work", false).unwrap();
+    let (error, sent) = fetch();
+    assert!(!sent, "a token went out after http was turned off again");
+    assert!(error.contains("Allow http"), "{error}");
+    assert!(kept.lock().unwrap().is_empty());
+
+    save_account(serde_json::json!({}));
+    let (error, sent) = fetch();
     assert!(
-        seen.iter()
-            .all(|request| !request.to_ascii_lowercase().contains("\r\nauthorization:")),
-        "a token went out over plain http: {seen:?}"
+        sent,
+        "an account saved by an older version stopped working: {error}"
     );
+    assert_eq!(core::accounts::list()[0].allow_http, Some(true));
+    assert_eq!(kept.lock().unwrap().join(","), host);
+    let (_, sent) = fetch();
+    assert!(sent);
+    assert_eq!(kept.lock().unwrap().len(), 1, "it is announced once");
+
+    save_account(serde_json::json!({}));
+    repo.write("a.txt", "one\n");
+    commit_all(&repo, "first");
+    let branch = core::repo_info(repo.path()).unwrap().head_branch.unwrap();
+    assert!(core::push(
+        repo.path(),
+        "origin",
+        Some(&branch),
+        false,
+        false,
+        false,
+        true
+    )
+    .is_err());
+    assert_eq!(core::accounts::list()[0].allow_http, Some(true));
+
+    save_account(serde_json::json!({ "host": "127.0.0.1" }));
+    let unused = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let closed = unused.local_addr().unwrap();
+    drop(unused);
+    core::remote_add(
+        repo.path(),
+        "secure",
+        &format!("https://{closed}/group/project.git"),
+    )
+    .unwrap();
+    assert!(core::fetch(repo.path(), "secure", false, false).is_err());
+    assert_eq!(core::accounts::list()[0].allow_http, None);
 }
 
 fn commit_all(repo: &TempRepo, message: &str) -> String {

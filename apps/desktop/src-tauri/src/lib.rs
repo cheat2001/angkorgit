@@ -125,6 +125,11 @@ pub fn run() {
             if let Ok(dir) = app.path().app_config_dir() {
                 let _ = core::accounts::CONFIG_DIR.set(dir);
             }
+            let notifier = app.handle().clone();
+            let _ = core::accounts::HTTP_KEPT_LISTENER.set(Box::new(move |host| {
+                use tauri::Emitter;
+                let _ = notifier.emit("account-http-kept", host);
+            }));
             let args: Vec<String> = std::env::args().collect();
             if let Some(request) = cli::parse_args(&args, None) {
                 cli::queue(request);
@@ -256,6 +261,7 @@ pub fn run() {
             commands::account_add,
             commands::account_remove,
             commands::account_set_default,
+            commands::account_set_allow_http,
             commands::account_check,
             commands::ai_key_get,
             commands::ai_key_set,

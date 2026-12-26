@@ -299,6 +299,13 @@ fn refused_account_message(host: &str, username: &str) -> String {
     )
 }
 
+fn callbacks_for<'a>(remote_url: Option<&str>) -> RemoteCallbacks<'a> {
+    if let Some(url) = remote_url {
+        super::accounts::keep_http_for_older_accounts(url);
+    }
+    make_callbacks()
+}
+
 pub(crate) fn make_callbacks<'a>() -> RemoteCallbacks<'a> {
     let mut callbacks = RemoteCallbacks::new();
     let attempts = AtomicUsize::new(0);
@@ -342,9 +349,10 @@ pub(crate) fn make_callbacks<'a>() -> RemoteCallbacks<'a> {
             }
         }
         if allowed.contains(CredentialType::USER_PASS_PLAINTEXT) {
-            if let Some(host) = super::accounts::https_host_of_url(url) {
+            if let Some((host, transport)) = super::accounts::token_target(url) {
                 let preferred = bound_account(&host);
-                let candidates = super::accounts::candidates(&host, preferred.as_deref());
+                let candidates =
+                    super::accounts::candidates(&host, preferred.as_deref(), transport);
                 if let Ok(mut offered) = offered_usernames.lock() {
                     if let Some((user, token)) = candidates
                         .into_iter()
@@ -376,6 +384,11 @@ pub(crate) fn make_callbacks<'a>() -> RemoteCallbacks<'a> {
         if allowed.contains(CredentialType::DEFAULT) {
             if let Ok(cred) = Cred::default() {
                 return Ok(cred);
+            }
+        }
+        if let Some((host, super::accounts::Transport::Http)) = super::accounts::token_target(url) {
+            if let Some(message) = super::accounts::http_blocked_message(&host) {
+                return Err(git2::Error::from_str(&message));
             }
         }
         Err(git2::Error::from_str(&format!(
@@ -450,7 +463,7 @@ pub fn fetch(path: &str, remote_name: &str, tags: bool, prune: bool) -> AppResul
     prime_account_bindings(Some(&repo));
     let mut remote = repo.find_remote(remote_name)?;
     let mut opts = FetchOptions::new();
-    opts.remote_callbacks(make_callbacks());
+    opts.remote_callbacks(callbacks_for(remote.url()));
     if tags {
         opts.download_tags(AutotagOption::All);
     }
@@ -783,7 +796,7 @@ fn group_fetch(
             .expect("upstream fetch has a destination");
         (source, target)
     });
-    let mut callbacks = make_callbacks();
+    let mut callbacks = callbacks_for(remote.url());
     callbacks.transfer_progress(|_| !control.is_cancelled());
     callbacks.sideband_progress(|_| !control.is_cancelled());
     let mut options = FetchOptions::new();
@@ -1233,7 +1246,7 @@ fn send_once(
     let rejected: Arc<Mutex<Vec<(String, String)>>> = Default::default();
     let server_said: Arc<Mutex<Vec<u8>>> = Default::default();
     let forced = forced_refs(refspecs);
-    let mut callbacks = make_callbacks();
+    let mut callbacks = callbacks_for(remote.pushurl().or(remote.url()));
     {
         let rejected = Arc::clone(&rejected);
         callbacks.push_update_reference(move |refname, status| {
@@ -1454,7 +1467,7 @@ pub fn checkout_remote_ref(
         let refspec = format!("+{source_ref}:refs/remotes/{remote_name}/{local_branch}");
         let mut remote = repo.find_remote(remote_name)?;
         let mut opts = FetchOptions::new();
-        opts.remote_callbacks(make_callbacks());
+        opts.remote_callbacks(callbacks_for(remote.url()));
         remote.fetch(&[refspec.as_str()], Some(&mut opts), None)?;
         drop(remote);
         let target = repo
@@ -1471,7 +1484,7 @@ pub fn checkout_remote_ref(
         let refspec = format!("+{source_ref}:{PR_HEAD_TMP_REF}");
         let mut remote = repo.find_remote(remote_name)?;
         let mut opts = FetchOptions::new();
-        opts.remote_callbacks(make_callbacks());
+        opts.remote_callbacks(callbacks_for(remote.url()));
         remote.fetch(&[refspec.as_str()], Some(&mut opts), None)?;
     }
     let target = repo.find_reference(PR_HEAD_TMP_REF)?.peel_to_commit()?.id();
@@ -1616,7 +1629,7 @@ fn clone_repository(
         opts.follow_redirects(RemoteRedirect::None);
         saved.callbacks()
     } else {
-        make_callbacks()
+        callbacks_for(Some(url))
     };
     let mut last_pct: Option<u32> = None;
     callbacks.transfer_progress(move |stats| {

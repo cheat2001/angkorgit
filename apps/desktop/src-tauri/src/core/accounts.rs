@@ -9,6 +9,9 @@ use crate::error::{AppError, AppResult};
 
 pub static CONFIG_DIR: OnceLock<PathBuf> = OnceLock::new();
 
+type HttpKeptListener = Box<dyn Fn(&str) + Send + Sync>;
+pub static HTTP_KEPT_LISTENER: OnceLock<HttpKeptListener> = OnceLock::new();
+
 const KEYRING_SERVICE: &str = "AngKorGit";
 
 type TokenCache = Mutex<HashMap<String, Option<String>>>;
@@ -34,6 +37,34 @@ pub struct AccountInfo {
     pub expires_at: Option<String>,
     #[serde(default)]
     pub is_default: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_http: Option<bool>,
+}
+
+const HTTPS_ONLY_HOSTS: [&str; 3] = ["github.com", "gitlab.com", "bitbucket.org"];
+
+impl AccountInfo {
+    pub fn can_allow_http(&self) -> bool {
+        let hostname = self.host.split(':').next().unwrap_or(&self.host);
+        matches!(self.provider.as_str(), "gitlab-self" | "other")
+            && !HTTPS_ONLY_HOSTS.contains(&hostname)
+    }
+
+    pub fn uses_http(&self) -> bool {
+        self.allow_http == Some(true) && self.can_allow_http()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Transport {
+    Https,
+    Http,
+}
+
+impl Transport {
+    fn accepts(self, account: &AccountInfo) -> bool {
+        self == Transport::Https || account.uses_http()
+    }
 }
 
 #[derive(Clone, Deserialize)]
@@ -88,8 +119,13 @@ impl AccountRef {
     }
 }
 
-pub fn https_account_origin(host: &str) -> Option<reqwest::Url> {
-    let url = reqwest::Url::parse(&format!("https://{host}/")).ok()?;
+pub fn account_origin(account: &AccountInfo) -> Option<reqwest::Url> {
+    let scheme = if account.uses_http() { "http" } else { "https" };
+    origin_of(scheme, &account.host)
+}
+
+fn origin_of(scheme: &str, host: &str) -> Option<reqwest::Url> {
+    let url = reqwest::Url::parse(&format!("{scheme}://{host}/")).ok()?;
     (url.host().is_some()
         && url.username().is_empty()
         && url.password().is_none()
@@ -101,11 +137,12 @@ pub fn https_account_origin(host: &str) -> Option<reqwest::Url> {
 
 pub fn clone_url(account: &AccountInfo, raw: &str) -> Option<reqwest::Url> {
     let url = reqwest::Url::parse(raw).ok()?;
-    let origin = https_account_origin(&account.host)?;
+    let https = origin_of("https", &account.host)?;
+    let own = account_origin(account)?;
     (matches!(
         account.provider.as_str(),
         "github" | "gitlab" | "gitlab-self" | "bitbucket"
-    ) && url.origin() == origin.origin()
+    ) && (url.origin() == https.origin() || url.origin() == own.origin())
         && url.username().is_empty()
         && url.password().is_none()
         && url.query().is_none()
@@ -272,6 +309,7 @@ pub fn add(
     token: &str,
     verified: bool,
     email: Option<&str>,
+    allow_http: bool,
 ) -> AppResult<Vec<AccountInfo>> {
     let host = normalize_host(host);
     if host.is_empty() || username.trim().is_empty() || token.trim().is_empty() {
@@ -308,6 +346,7 @@ pub fn add(
             verified_at: verified.then(now_epoch),
             expires_at: None,
             is_default: false,
+            allow_http: remembered_http(previous.as_ref(), allow_http),
         },
     );
     save_list(&accounts)?;
@@ -348,11 +387,77 @@ pub fn set_default(host: &str, username: &str) -> AppResult<Vec<AccountInfo>> {
     Ok(accounts)
 }
 
-pub fn account_with_token(host: &str, preferred: Option<&str>) -> Option<(AccountInfo, String)> {
+pub fn set_allow_http(host: &str, username: &str, allowed: bool) -> AppResult<Vec<AccountInfo>> {
+    let mut accounts = list();
+    apply_allow_http(&mut accounts, &normalize_host(host), username, allowed)?;
+    save_list(&accounts)?;
+    Ok(accounts)
+}
+
+fn apply_allow_http(
+    accounts: &mut [AccountInfo],
+    host: &str,
+    username: &str,
+    allowed: bool,
+) -> AppResult<()> {
+    let account = accounts
+        .iter_mut()
+        .find(|a| a.host == host && a.username == username)
+        .ok_or_else(|| AppError::other(format!("no account for {username} on {host}")))?;
+    if allowed && !account.can_allow_http() {
+        return Err(AppError::other(format!(
+            "{host} is always reached over https, so its token cannot be sent over http"
+        )));
+    }
+    account.allow_http = Some(allowed);
+    Ok(())
+}
+
+fn remembered_http(previous: Option<&AccountInfo>, allowed: bool) -> Option<bool> {
+    match previous {
+        Some(account) if !allowed => account.allow_http,
+        _ => Some(allowed),
+    }
+}
+
+pub fn keep_http_for_older_accounts(remote_url: &str) {
+    static DECIDING: Mutex<()> = Mutex::new(());
+    let Some((host, Transport::Http)) = token_target(remote_url) else {
+        return;
+    };
+    let _guard = DECIDING.lock();
+    let mut accounts = list();
+    if allow_undecided(&mut accounts, &host) && save_list(&accounts).is_ok() {
+        if let Some(notify) = HTTP_KEPT_LISTENER.get() {
+            notify(&host);
+        }
+    }
+}
+
+fn allow_undecided(accounts: &mut [AccountInfo], host: &str) -> bool {
+    let mut changed = false;
+    for account in accounts {
+        if hosts_match(&account.host, host)
+            && account.allow_http.is_none()
+            && account.can_allow_http()
+        {
+            account.allow_http = Some(true);
+            changed = true;
+        }
+    }
+    changed
+}
+
+pub fn account_with_token(
+    host: &str,
+    preferred: Option<&str>,
+    transport: Transport,
+) -> Option<(AccountInfo, String)> {
     let host = normalize_host(host);
     let accounts = list();
     ordered_for_host(&accounts, &host, preferred)
         .into_iter()
+        .filter(|account| transport.accepts(account))
         .find_map(|account| {
             token_of(&account.host, &account.username).map(|token| (account.clone(), token))
         })
@@ -364,11 +469,40 @@ pub fn has_account(host: &str) -> bool {
     !ordered_for_host(&accounts, &host, None).is_empty()
 }
 
-pub fn candidates(host: &str, preferred: Option<&str>) -> Vec<(String, String)> {
+pub fn http_blocked_message(host: &str) -> Option<String> {
+    let host = normalize_host(host);
+    blocked_message_for(&list(), &host)
+}
+
+fn blocked_message_for(accounts: &[AccountInfo], host: &str) -> Option<String> {
+    let matching = ordered_for_host(accounts, host, None);
+    if matching.is_empty() || matching.iter().any(|a| a.uses_http()) {
+        return None;
+    }
+    Some(if matching.iter().any(|a| a.can_allow_http()) {
+        format!(
+            "{host} is reached over plain http, so your saved account was not used: its token \
+             would travel unencrypted. If you trust this network, turn on \"Allow http\" for the \
+             account in Settings → Authentication."
+        )
+    } else {
+        format!(
+            "This remote uses http://{host}, and your saved account is only used over https. \
+             Change the remote URL to https."
+        )
+    })
+}
+
+pub fn candidates(
+    host: &str,
+    preferred: Option<&str>,
+    transport: Transport,
+) -> Vec<(String, String)> {
     let host = normalize_host(host);
     let accounts = list();
     ordered_for_host(&accounts, &host, preferred)
         .into_iter()
+        .filter(|account| transport.accepts(account))
         .filter_map(|account| {
             token_of(&account.host, &account.username)
                 .map(|token| (account.username.clone(), token))
@@ -431,12 +565,16 @@ pub fn host_of_url(url: &str) -> Option<String> {
     }
 }
 
-pub fn https_host_of_url(url: &str) -> Option<String> {
-    let scheme = url.split("://").next()?;
-    if !scheme.eq_ignore_ascii_case("https") || !url.contains("://") {
+pub fn token_target(url: &str) -> Option<(String, Transport)> {
+    let (scheme, _) = url.split_once("://")?;
+    let transport = if scheme.eq_ignore_ascii_case("https") {
+        Transport::Https
+    } else if scheme.eq_ignore_ascii_case("http") {
+        Transport::Http
+    } else {
         return None;
-    }
-    host_of_url(url)
+    };
+    Some((host_of_url(url)?, transport))
 }
 
 #[cfg(test)]
@@ -453,6 +591,7 @@ mod tests {
             verified_at: None,
             expires_at: None,
             is_default,
+            allow_http: None,
         }
     }
 
@@ -594,7 +733,7 @@ mod tests {
         assert!(!rejected.verified);
         assert!(rejected.verified_at.is_some());
         assert!(find("git.example.test:8443", "work").unwrap().verified);
-        let usable = candidates(host, Some("work"));
+        let usable = candidates(host, Some("work"), Transport::Https);
         assert_eq!(
             usable,
             [
@@ -642,19 +781,135 @@ mod tests {
     }
 
     #[test]
-    fn https_host_of_url_refuses_every_other_scheme() {
+    fn token_target_knows_only_https_and_http() {
         assert_eq!(
-            https_host_of_url("https://github.com/a/b.git"),
-            Some("github.com".to_string())
+            token_target("https://github.com/a/b.git"),
+            Some(("github.com".to_string(), Transport::Https))
         );
         assert_eq!(
-            https_host_of_url("HTTPS://user@GitLab.example.com:8443/a/b.git"),
-            Some("gitlab.example.com:8443".to_string())
+            token_target("HTTPS://user@GitLab.example.com:8443/a/b.git"),
+            Some(("gitlab.example.com:8443".to_string(), Transport::Https))
         );
-        assert_eq!(https_host_of_url("http://github.com/a/b.git"), None);
-        assert_eq!(https_host_of_url("git://github.com/a/b.git"), None);
-        assert_eq!(https_host_of_url("ssh://git@github.com/a/b.git"), None);
-        assert_eq!(https_host_of_url("git@github.com:a/b.git"), None);
-        assert_eq!(https_host_of_url("https"), None);
+        assert_eq!(
+            token_target("http://gitlab.example.com/a/b.git"),
+            Some(("gitlab.example.com".to_string(), Transport::Http))
+        );
+        for other in [
+            "git://github.com/a/b.git",
+            "ssh://git@github.com/a/b.git",
+            "git@github.com:a/b.git",
+            "https",
+        ] {
+            assert_eq!(token_target(other), None, "{other}");
+        }
+    }
+
+    fn self_hosted(host: &str, allow_http: bool) -> AccountInfo {
+        AccountInfo {
+            provider: "gitlab-self".to_string(),
+            allow_http: Some(allow_http),
+            ..account(host, "dara", true)
+        }
+    }
+
+    #[test]
+    fn plain_http_needs_the_flag_on_a_self_hosted_account() {
+        assert!(!Transport::Http.accepts(&self_hosted("gitlab.example.com", false)));
+        assert!(Transport::Http.accepts(&self_hosted("gitlab.example.com", true)));
+        assert!(Transport::Https.accepts(&self_hosted("gitlab.example.com", false)));
+
+        for host in ["github.com", "gitlab.com", "gitlab.com:80", "bitbucket.org"] {
+            assert!(
+                !Transport::Http.accepts(&self_hosted(host, true)),
+                "{host} must stay https"
+            );
+        }
+        let mut hosted = account("github.com", "work", true);
+        hosted.allow_http = Some(true);
+        assert!(!Transport::Http.accepts(&hosted));
+    }
+
+    #[test]
+    fn allow_http_is_set_per_account_and_refused_for_public_hosts() {
+        let mut accounts = vec![
+            account("github.com", "work", true),
+            self_hosted("gitlab.example.com", false),
+        ];
+        apply_allow_http(&mut accounts, "gitlab.example.com", "dara", true).unwrap();
+        assert!(accounts[1].uses_http());
+        assert!(apply_allow_http(&mut accounts, "github.com", "work", true).is_err());
+        assert!(apply_allow_http(&mut accounts, "gitlab.example.com", "nobody", true).is_err());
+        assert_eq!(accounts[0].allow_http, None);
+        apply_allow_http(&mut accounts, "gitlab.example.com", "dara", false).unwrap();
+        assert!(!accounts[1].uses_http());
+    }
+
+    #[test]
+    fn older_accounts_keep_http_only_once_a_remote_uses_it() {
+        let saved: AccountInfo = serde_json::from_str(
+            r#"{"host":"gitlab.example.com","username":"dara","provider":"gitlab-self"}"#,
+        )
+        .unwrap();
+        assert!(!saved.uses_http());
+        assert_eq!(
+            account_origin(&saved).unwrap().as_str(),
+            "https://gitlab.example.com/"
+        );
+        let raw = serde_json::to_string(&saved).unwrap();
+        assert!(!raw.contains("allowHttp"), "{raw}");
+
+        let mut accounts = vec![
+            account("github.com", "work", true),
+            saved,
+            AccountInfo {
+                username: "declined".to_string(),
+                ..self_hosted("gitlab.example.com", false)
+            },
+        ];
+        assert!(!allow_undecided(&mut accounts, "other.example.com"));
+        assert!(!allow_undecided(&mut accounts, "github.com"));
+        assert!(allow_undecided(&mut accounts, "gitlab.example.com"));
+        let decided: Vec<_> = accounts.iter().map(|a| a.allow_http).collect();
+        assert_eq!(decided, [None, Some(true), Some(false)]);
+        assert!(!allow_undecided(&mut accounts, "gitlab.example.com"));
+    }
+
+    #[test]
+    fn a_new_account_is_decided_and_a_reconnected_one_keeps_its_choice() {
+        assert_eq!(remembered_http(None, false), Some(false));
+        assert_eq!(remembered_http(None, true), Some(true));
+        let undecided = account("gitlab.example.com", "dara", true);
+        assert_eq!(remembered_http(Some(&undecided), false), None);
+        assert_eq!(remembered_http(Some(&undecided), true), Some(true));
+        let allowed = self_hosted("gitlab.example.com", true);
+        assert_eq!(remembered_http(Some(&allowed), false), Some(true));
+    }
+
+    #[test]
+    fn clone_urls_may_use_http_only_with_the_flag() {
+        let http = "http://gitlab.example.com/team/app.git";
+        let https = "https://gitlab.example.com/team/app.git";
+        assert!(clone_url(&self_hosted("gitlab.example.com", false), http).is_none());
+        assert!(clone_url(&self_hosted("gitlab.example.com", false), https).is_some());
+        assert!(clone_url(&self_hosted("gitlab.example.com", true), http).is_some());
+        assert!(clone_url(&self_hosted("gitlab.example.com", true), https).is_some());
+        assert!(clone_url(
+            &self_hosted("gitlab.example.com", true),
+            "http://other.example.com/team/app.git"
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn a_blocked_http_account_says_where_to_allow_it() {
+        let blocked = [self_hosted("gitlab.example.com", false)];
+        let message = blocked_message_for(&blocked, "gitlab.example.com").unwrap();
+        assert!(message.contains("Allow http"), "{message}");
+        let public = [account("github.com", "work", true)];
+        let message = blocked_message_for(&public, "github.com").unwrap();
+        assert!(message.contains("to https"), "{message}");
+        let allowed = [self_hosted("gitlab.example.com", true)];
+        assert_eq!(blocked_message_for(&allowed, "gitlab.example.com"), None);
+        assert_eq!(blocked_message_for(&blocked, "other.example.com"), None);
     }
 }

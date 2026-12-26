@@ -209,6 +209,10 @@ pub async fn repo_clone(
 ) -> AppResult<String> {
     let emitter = app.clone();
     let rejected_account = account.clone();
+    let url = match account {
+        Some(_) => crate::http::prefer_https(&url).await,
+        None => url,
+    };
     let cloned = blocking_post_hooks(&app, into, move |into| {
         post_hooks::clone(
             &url,
@@ -1193,6 +1197,7 @@ pub async fn account_add(
     token: String,
     verified: bool,
     email: Option<String>,
+    allowHttp: bool,
 ) -> AppResult<Vec<crate::core::accounts::AccountInfo>> {
     blocking(move || {
         crate::core::accounts::add(
@@ -1202,9 +1207,19 @@ pub async fn account_add(
             &token,
             verified,
             email.as_deref(),
+            allowHttp,
         )
     })
     .await
+}
+
+#[tauri::command]
+pub async fn account_set_allow_http(
+    host: String,
+    username: String,
+    allowed: bool,
+) -> AppResult<Vec<crate::core::accounts::AccountInfo>> {
+    blocking(move || crate::core::accounts::set_allow_http(&host, &username, allowed)).await
 }
 
 #[tauri::command]

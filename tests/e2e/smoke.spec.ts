@@ -161,6 +161,86 @@ test('the author box finds commits without flattening the graph', async ({ page 
   await expect(page.getByText(/^2 of \d+$/)).toBeVisible();
 });
 
+test('a self-hosted account sends its token over http only after a confirmation', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('angkorgit-demo-self-hosted', '1'));
+  await page.goto('/');
+  await page.getByText('angkorgit', { exact: true }).first().click();
+  await expect(page.getByPlaceholder('Search commits…')).toBeVisible({ timeout: 10_000 });
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const dialog = page.getByRole('dialog').first();
+  await dialog.getByRole('button', { name: 'Authentication', exact: true }).click();
+  const allow = page.getByRole('switch', { name: 'Allow http for demo-dev on gitlab.example.com' });
+  await expect(allow).not.toBeChecked();
+  await expect(page.getByRole('switch', { name: /Allow http for demo-user/ })).toHaveCount(0);
+  await expect(dialog.getByText('Could not check (offline?)')).toBeVisible();
+
+  const confirm = page.getByRole('dialog', { name: 'Send this token over http?' });
+  await allow.click();
+  await confirm.getByRole('button', { name: 'Cancel' }).click();
+  await expect(confirm).toBeHidden();
+  await expect(allow).not.toBeChecked();
+
+  await allow.click();
+  await confirm.getByRole('button', { name: 'Allow http' }).click();
+  await expect(allow).toBeChecked();
+  await expect(dialog.getByText('Could not check (offline?)')).toBeHidden();
+
+  await allow.click();
+  await expect(allow).not.toBeChecked();
+  await expect(confirm).toBeHidden();
+});
+
+test('an account from an older version keeps using http and says so once', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('angkorgit-demo-self-hosted', 'older'));
+  await page.goto('/');
+  await page.getByText('angkorgit', { exact: true }).first().click();
+  const notice = page.getByText('gitlab.example.com still connects over http');
+  await expect(notice).toHaveCount(1, { timeout: 10_000 });
+  await page.getByRole('button', { name: 'Open settings' }).click();
+  const allow = page.getByRole('switch', { name: 'Allow http for demo-dev on gitlab.example.com' });
+  await expect(allow).toBeChecked();
+  await allow.click();
+  await expect(allow).not.toBeChecked();
+});
+
+test('connecting an http only GitLab asks before the token leaves', async ({ page }) => {
+  const overHttp: Array<string | undefined> = [];
+  await page.route('https://gitlab.example.com/**', (route) => route.abort());
+  await page.route('http://gitlab.example.com/**', async (route) => {
+    const token = await route.request().headerValue('private-token');
+    overHttp.push(token ?? undefined);
+    await route.fulfill({
+      status: token ? 200 : 401,
+      headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' },
+      body: JSON.stringify(token ? { username: 'dara' } : { message: '401 Unauthorized' }),
+    });
+  });
+  await page.goto('/');
+  await page.getByText('angkorgit', { exact: true }).first().click();
+  await expect(page.getByPlaceholder('Search commits…')).toBeVisible({ timeout: 10_000 });
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const dialog = page.getByRole('dialog').first();
+  await dialog.getByRole('button', { name: 'Authentication', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Add account' }).click();
+  await dialog.getByRole('combobox').first().click();
+  await page.getByRole('option', { name: 'GitLab (self-hosted)' }).click();
+  await dialog.getByPlaceholder('gitlab.example.com').fill('gitlab.example.com');
+  await dialog.getByPlaceholder('Paste the token').fill('secret');
+  await dialog.getByRole('button', { name: 'Connect', exact: true }).click();
+
+  const confirm = page.getByRole('dialog', { name: 'Send this token over http?' });
+  await expect(confirm).toBeVisible();
+  expect(overHttp).toEqual([undefined]);
+  await confirm.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog.getByPlaceholder('Paste the token')).toHaveValue('secret');
+  expect(overHttp).toEqual([undefined]);
+
+  await dialog.getByRole('button', { name: 'Connect', exact: true }).click();
+  await confirm.getByRole('button', { name: 'Allow http' }).click();
+  await expect(page.getByText('Connected gitlab.example.com as dara')).toBeVisible();
+  expect(overHttp).toEqual([undefined, undefined, 'secret']);
+});
+
 test('reconnecting an account opens the token form with the account prefilled', async ({ page }) => {
   await page.goto('/');
   await page.getByText('angkorgit', { exact: true }).first().click();

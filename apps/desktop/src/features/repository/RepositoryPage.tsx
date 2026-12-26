@@ -196,7 +196,8 @@ export function RepositoryPage() {
     }
     if (!settingsWasOpen.current) return;
     settingsWasOpen.current = false;
-    if (repoPath && showPullRequests && (!forgeKey || !useForge.getState().hasAccount)) {
+    const forge = useForge.getState();
+    if (repoPath && showPullRequests && (!forgeKey || !forge.hasAccount || forge.error)) {
       void seedForgeHostsFromAccounts().then(() => useForge.getState().load(true));
     }
   }, [settingsOpen, repoPath, forgeKey, showPullRequests]);
