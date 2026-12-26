@@ -30,6 +30,9 @@ All notable changes to AngKorGit are documented here. The format follows
 - Saved accounts are no longer offered to `http://` remotes. Fetch, pull and push
   used to pick the token by host alone, so an `http://` remote on a connected host
   got it in clear text.
+- Requests that carry a token or an AI key no longer follow a redirect to another
+  host. Only the `Authorization` header was dropped before, so a GitLab token or an
+  AI API key went along with the redirect.
 
 ## [0.29.0] — 2026-12-06
 
