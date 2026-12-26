@@ -59,7 +59,7 @@ export function CommitGraph() {
   const worktrees = useRepo((s) => s.worktrees);
   const branches = useRepo((s) => s.branches);
   const remotes = useRepo((s) => s.remotes);
-  const { rows, commits, maxLane, hasMore, loading, error, filters, find, matchesOnly, onlyMatches, setOnlyMatches, locatedOid, selectedOid, selectedOids, pendingScrollIndex, loadMore, reload, setFilters, setFind, stepFind, select, toggleSelect, rangeSelect, clearPendingScroll } =
+  const { rows, commits, maxLane, hasMore, total, loading, error, filters, find, matchesOnly, onlyMatches, setOnlyMatches, locatedOid, selectedOid, selectedOids, pendingScrollIndex, loadMore, reload, setFilters, setFind, stepFind, select, toggleSelect, rangeSelect, clearPendingScroll } =
     useGraph();
   const openDialog = useUi((s) => s.openDialog);
   const requestEditMessage = useUi((s) => s.requestEditMessage);
@@ -512,9 +512,10 @@ export function CommitGraph() {
               {find.truncated ? '+' : ''} matching commit{find.matches.length === 1 && !find.truncated ? '' : 's'}
             </span>
           ) : (
-            <span>
-              {commits.length.toLocaleString()}
-              {hasMore ? '+' : ''} commit{commits.length === 1 && !hasMore ? '' : 's'}
+            <span data-commit-count>
+              {(total ?? commits.length).toLocaleString()}
+              {hasMore && total === null ? '+' : ''} commit
+              {(total ?? commits.length) === 1 && (total !== null || !hasMore) ? '' : 's'}
             </span>
           )}
           <DropdownMenu>

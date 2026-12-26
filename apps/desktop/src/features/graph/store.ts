@@ -26,6 +26,7 @@ interface GraphState {
   rows: readonly GraphRow[];
   maxLane: number;
   hasMore: boolean;
+  total: number | null;
   loading: boolean;
   error: string | null;
   filters: GraphFilters;
@@ -108,6 +109,7 @@ export const useGraph = create<GraphState>((set, get) => {
       rows: rowsOf(layout, all, matchesOnly),
       maxLane: layout.maxLane,
       hasMore: page.hasMore,
+      total: page.total,
       loading: false,
       error: null,
     });
@@ -144,6 +146,7 @@ export const useGraph = create<GraphState>((set, get) => {
     rows: [],
     maxLane: 0,
     hasMore: true,
+    total: null,
     loading: false,
     error: null,
     filters: emptyFilters(),
@@ -172,6 +175,7 @@ export const useGraph = create<GraphState>((set, get) => {
           rows: [],
           maxLane: 0,
           hasMore: true,
+          total: null,
           error: null,
           selectedOid: null,
           selectedOids: [],
@@ -208,6 +212,7 @@ export const useGraph = create<GraphState>((set, get) => {
           rows: rowsOf(layout, page.commits, matchesOnly),
           maxLane: layout.maxLane,
           hasMore: page.hasMore,
+          total: page.total,
           layout,
           loading: false,
           error: null,

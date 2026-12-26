@@ -75,6 +75,9 @@ fn ref_decorations(repo: &Repository) -> HashMap<Oid, Vec<RefInfo>> {
         for reference in refs.flatten() {
             let name = reference.name().unwrap_or("").to_string();
             let shorthand = reference.shorthand().unwrap_or("").to_string();
+            if name.starts_with("refs/remotes/") && name.ends_with("/HEAD") {
+                continue;
+            }
             let kind = if name.starts_with("refs/heads/") {
                 "localBranch"
             } else if name.starts_with("refs/remotes/") {
@@ -308,7 +311,7 @@ pub fn list(path: &str, query: HistoryQuery) -> AppResult<HistoryPage> {
     Ok(HistoryPage {
         commits,
         has_more,
-        total: None,
+        total: (!filtered).then_some(order.oids.len()),
     })
 }
 

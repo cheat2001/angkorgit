@@ -8489,3 +8489,49 @@ fn stash_paths_never_delete_a_folder_that_took_the_place_of_a_file() {
         "precious\n"
     );
 }
+
+#[test]
+fn history_reports_the_full_total_and_hides_the_remote_default_pointer() {
+    let repo = TempRepo::new();
+    for n in 0..5 {
+        repo.write("a.txt", &format!("{n}\n"));
+        commit_all(&repo, &format!("commit {n}"));
+    }
+    let raw = git2::Repository::open(repo.path()).unwrap();
+    let tip = raw.head().unwrap().target().unwrap();
+    raw.reference("refs/remotes/origin/main", tip, true, "t")
+        .unwrap();
+    raw.reference_symbolic(
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/main",
+        true,
+        "t",
+    )
+    .unwrap();
+    let page = |search: Option<&str>| {
+        core::history(
+            repo.path(),
+            core::HistoryQuery {
+                skip: 0,
+                limit: 2,
+                search: search.map(String::from),
+                author: None,
+                branch: None,
+            },
+        )
+        .unwrap()
+    };
+    let first = page(None);
+    assert_eq!(
+        (first.commits.len(), first.has_more, first.total),
+        (2, true, Some(5))
+    );
+    let names: Vec<_> = first.commits[0]
+        .refs
+        .iter()
+        .map(|r| r.name.as_str())
+        .collect();
+    assert!(names.contains(&"refs/remotes/origin/main"), "{names:?}");
+    assert!(!names.contains(&"refs/remotes/origin/HEAD"), "{names:?}");
+    assert_eq!(page(Some("commit 1")).total, None);
+}

@@ -39,7 +39,7 @@ test('commit search finds matches in the full graph and steps through them', asy
   await expect(search).toBeVisible({ timeout: 10_000 });
   await search.fill('virtualize');
   await expect(page.getByText(/^1 of \d+$/)).toBeVisible({ timeout: 10_000 });
-  await expect(page.getByText(/200\+ commits/)).toBeVisible();
+  await expect(page.getByText('400 commits')).toBeVisible();
   await expect(page.locator('[data-search-match="active"]')).toHaveText(/virtualize commit rows/);
   await expect(page.locator('[data-search-match]').first()).toBeVisible();
   await search.press('Enter');
@@ -153,7 +153,7 @@ test('the author box finds commits without flattening the graph', async ({ page 
   await author.fill('Dara');
   await expect(page.getByText(/^1 of \d+$/)).toBeVisible({ timeout: 10_000 });
   await expect(page.locator('[data-search-match="active"]')).toContainText('Dara Kim');
-  await expect(page.getByText(/200\+ commits/)).toBeVisible();
+  await expect(page.getByText('400 commits')).toBeVisible();
   await expect(page.locator('[data-graph-tail]').first()).toBeVisible();
   await page.getByPlaceholder('Search commits…').fill('renamed');
   await expect(page.locator('[data-search-match="active"]')).toContainText('fix(diff): handle renamed files');
@@ -813,7 +813,7 @@ test('searching a hash that does not exist keeps the graph and says so', async (
   await expect(search).toBeVisible({ timeout: 10_000 });
   await search.fill('deadbeef123');
   await expect(page.getByText('No matches')).toBeVisible({ timeout: 10_000 });
-  await expect(page.getByText(/200\+ commits/)).toBeVisible();
+  await expect(page.getByText('400 commits')).toBeVisible();
 });
 
 test('mod+f focuses the commit search box', async ({ page }) => {
