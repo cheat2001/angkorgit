@@ -8137,3 +8137,83 @@ fn worktree_add_runs_post_checkout_inside_the_new_worktree() {
     assert!(dir.join("post-checkout-ran-here").exists());
     assert!(!repo.dir.join("post-checkout-ran-here").exists());
 }
+
+#[cfg(unix)]
+#[test]
+fn links_are_stashed_discarded_and_restored_as_links() {
+    use std::os::unix::fs::symlink;
+    let repo = TempRepo::new();
+    repo.write("a.txt", "1\n");
+    commit_all(&repo, "base");
+    let link = repo.dir.join("dangling");
+    let present = || link.symlink_metadata().is_ok();
+
+    symlink("nowhere", &link).unwrap();
+    core::stash_create(repo.path(), Some("link"), true, &["dangling".to_string()]).unwrap();
+    assert!(!present(), "the stashed link was left in the working copy");
+    core::stash_restore_files(repo.path(), 0, &["dangling".to_string()]).unwrap();
+    assert_eq!(
+        std::fs::read_link(&link).unwrap(),
+        std::path::Path::new("nowhere")
+    );
+
+    core::discard_file(repo.path(), "dangling").unwrap();
+    assert!(!present());
+    symlink("nowhere", &link).unwrap();
+    core::discard_all(repo.path()).unwrap();
+    assert!(!present());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_file_is_never_read_or_written_outside_the_repository() {
+    use std::os::unix::fs::symlink;
+    let repo = TempRepo::new();
+    repo.write("a.txt", "1\n");
+    commit_all(&repo, "base");
+    let elsewhere = tempfile::tempdir().unwrap();
+    let secret = elsewhere.path().join("secret");
+    std::fs::write(&secret, "private").unwrap();
+    symlink(&secret, repo.dir.join("link")).unwrap();
+    symlink(elsewhere.path(), repo.dir.join("folder")).unwrap();
+
+    assert!(core::conflict_read(repo.path(), "link").is_err());
+    assert!(core::conflict_resolve(repo.path(), "link", "merged").is_err());
+    assert!(core::conflict_resolve(repo.path(), "folder/secret", "merged").is_err());
+    assert_eq!(std::fs::read_to_string(&secret).unwrap(), "private");
+    let shown = core::file_contents(repo.path(), "link", None).unwrap();
+    assert_eq!(
+        shown.hunks[0].lines[0].content,
+        secret.to_string_lossy().to_string()
+    );
+    assert!(core::file_contents(repo.path(), "folder/secret", None).is_err());
+}
+
+#[test]
+fn stash_paths_never_delete_a_folder_that_took_the_place_of_a_file() {
+    let repo = TempRepo::new();
+    repo.write("a.txt", "1\n");
+    repo.write("gone.txt", "1\n");
+    commit_all(&repo, "base");
+    std::fs::remove_file(repo.dir.join("gone.txt")).unwrap();
+    core::stash_create(repo.path(), Some("s"), false, &["gone.txt".to_string()]).unwrap();
+    std::fs::remove_file(repo.dir.join("gone.txt")).unwrap();
+    std::fs::create_dir(repo.dir.join("gone.txt")).unwrap();
+    repo.write("gone.txt/keep.txt", "precious\n");
+    assert!(core::stash_restore_files(repo.path(), 0, &["gone.txt".to_string()]).is_err());
+    assert_eq!(
+        std::fs::read_to_string(repo.dir.join("gone.txt/keep.txt")).unwrap(),
+        "precious\n"
+    );
+
+    repo.write("fresh.txt", "1\n");
+    core::stage_file(repo.path(), "fresh.txt").unwrap();
+    std::fs::remove_file(repo.dir.join("fresh.txt")).unwrap();
+    std::fs::create_dir(repo.dir.join("fresh.txt")).unwrap();
+    repo.write("fresh.txt/keep.txt", "precious\n");
+    let _ = core::stash_create(repo.path(), Some("t"), false, &["fresh.txt".to_string()]);
+    assert_eq!(
+        std::fs::read_to_string(repo.dir.join("fresh.txt/keep.txt")).unwrap(),
+        "precious\n"
+    );
+}

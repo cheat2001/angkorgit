@@ -76,12 +76,7 @@ fn workdir_bytes(repo: &Repository, file: &str) -> AppResult<Vec<u8>> {
     let workdir = repo
         .workdir()
         .ok_or_else(|| AppError::other("bare repositories have no working copy"))?;
-    let full = workdir.join(file);
-    let meta = std::fs::metadata(&full)?;
-    if meta.len() > MAX_CONTENT_BYTES as u64 {
-        return Err(AppError::other(format!("{file} is larger than 10 MB")));
-    }
-    Ok(std::fs::read(full)?)
+    super::worktree_path::read_as_git(workdir, file, Some(MAX_CONTENT_BYTES as u64))
 }
 
 fn contents_diff(file: &str, bytes: &[u8]) -> FileDiff {

@@ -380,7 +380,8 @@ const MAX_EDITABLE_BYTES: u64 = 5 * 1024 * 1024;
 #[tauri::command]
 pub async fn read_file(path: String, file: String) -> AppResult<String> {
     blocking(move || {
-        let full = std::path::Path::new(&path).join(&file);
+        let full =
+            crate::core::worktree_path::contained_target(std::path::Path::new(&path), &file)?;
         let meta = std::fs::metadata(&full)?;
         if meta.len() > MAX_EDITABLE_BYTES {
             return Err(crate::error::AppError::other(
@@ -395,11 +396,19 @@ pub async fn read_file(path: String, file: String) -> AppResult<String> {
 }
 
 #[tauri::command]
-pub async fn write_file(path: String, file: String, content: String) -> AppResult<()> {
+pub async fn write_file(
+    path: String,
+    file: String,
+    content: String,
+    expected: Option<String>,
+) -> AppResult<()> {
     blocking(move || {
-        let full = std::path::Path::new(&path).join(&file);
-        std::fs::write(full, content)?;
-        Ok(())
+        crate::core::worktree_path::write_edited(
+            std::path::Path::new(&path),
+            &file,
+            &content,
+            expected.as_deref(),
+        )
     })
     .await
 }
@@ -483,11 +492,9 @@ pub async fn reveal_path(path: String) -> AppResult<()> {
 #[tauri::command]
 pub async fn delete_file(path: String, file: String) -> AppResult<()> {
     blocking(move || {
-        let full = std::path::Path::new(&path).join(&file);
-        if full.is_file() {
-            std::fs::remove_file(full)?;
-        } else if full.is_dir() {
-            std::fs::remove_dir_all(full)?;
+        let full = crate::core::worktree_path::contained(std::path::Path::new(&path), &file)?;
+        if crate::core::worktree_path::is_present(&full) {
+            crate::core::worktree_path::remove_entry(&full)?;
         }
         Ok(())
     })

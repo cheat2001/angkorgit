@@ -5,6 +5,7 @@ use git2::{Oid, Repository, StashApplyOptions, StashFlags, Tree};
 use crate::error::{AppError, AppResult};
 
 use super::types::{CommitFileInfo, StashInfo, TagInfo};
+use super::worktree_path::{contained, is_present, remove_entry, remove_file_entry};
 
 pub fn stash_list(path: &str) -> AppResult<Vec<StashInfo>> {
     let mut repo = super::repo::open(path)?;
@@ -162,17 +163,15 @@ fn stash_paths(
         } else {
             let _ = real_index.remove_path(rel);
             let target = workdir.join(rel);
-            if target.exists() {
-                std::fs::remove_file(target)?;
+            if is_present(&target) {
+                remove_file_entry(&target)?;
             }
         }
     }
     for file in &untracked {
         let target = workdir.join(file);
-        if target.is_dir() {
-            std::fs::remove_dir_all(target)?;
-        } else if target.exists() {
-            std::fs::remove_file(target)?;
+        if is_present(&target) {
+            remove_entry(&target)?;
         }
     }
     real_index.write()?;
@@ -355,19 +354,29 @@ pub fn stash_restore_files(path: &str, index: usize, paths: &[String]) -> AppRes
         match entry {
             Some(entry) if entry.kind() == Some(git2::ObjectType::Blob) => {
                 let blob = repo.find_blob(entry.id())?;
-                let target = workdir.join(rel);
+                let target = contained(&workdir, file)?;
                 if let Some(parent) = target.parent() {
                     std::fs::create_dir_all(parent)?;
                 }
-                std::fs::write(&target, blob.content())?;
-                set_executable(&target, entry.filemode() == 0o100755);
+                if target.is_symlink() {
+                    remove_entry(&target)?;
+                }
+                if entry.filemode() == 0o120000 {
+                    if is_present(&target) {
+                        remove_file_entry(&target)?;
+                    }
+                    write_link(&target, blob.content())?;
+                } else {
+                    std::fs::write(&target, blob.content())?;
+                    set_executable(&target, entry.filemode() == 0o100755);
+                }
                 restored.push(file.clone());
             }
             Some(_) => {}
             None if base.get_path(rel).is_ok() => {
                 let target = workdir.join(rel);
-                if target.exists() {
-                    std::fs::remove_file(&target)?;
+                if is_present(&target) {
+                    remove_file_entry(&target)?;
                 }
                 restored.push(file.clone());
             }
@@ -377,6 +386,17 @@ pub fn stash_restore_files(path: &str, index: usize, paths: &[String]) -> AppRes
         }
     }
     Ok(restored)
+}
+
+#[cfg(unix)]
+fn write_link(target: &Path, points_to: &[u8]) -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    std::os::unix::fs::symlink(std::ffi::OsStr::from_bytes(points_to), target)
+}
+
+#[cfg(not(unix))]
+fn write_link(target: &Path, points_to: &[u8]) -> std::io::Result<()> {
+    std::fs::write(target, points_to)
 }
 
 #[cfg(unix)]

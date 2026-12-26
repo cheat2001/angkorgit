@@ -116,7 +116,7 @@ fn blob_base64(repo: &Repository, oid: git2::Oid) -> Option<String> {
 }
 
 fn workdir_base64(repo: &Repository, path: &str) -> Option<String> {
-    let full = repo.workdir()?.join(path);
+    let full = super::worktree_path::contained_target(repo.workdir()?, path).ok()?;
     let meta = std::fs::metadata(&full).ok()?;
     if meta.len() > MAX_IMAGE_BYTES as u64 {
         return None;

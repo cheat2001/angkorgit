@@ -12,6 +12,8 @@ pub enum AppError {
     NoRepository,
     #[error("{} is still running in {repo}", hook.as_deref().unwrap_or("Another operation"))]
     Busy { hook: Option<String>, repo: String },
+    #[error("{0} changed on disk since you opened it")]
+    FileChanged(String),
     #[error("operation would conflict: {0}")]
     Conflict(String),
     #[error("The {hook} hook failed (exit code {status}).")]
@@ -111,6 +113,7 @@ impl AppError {
             AppError::Other(_) => "other",
             AppError::NoRepository => "no_repository",
             AppError::Busy { .. } => "operation_running",
+            AppError::FileChanged(_) => "file_changed",
             AppError::Conflict(_) => "conflict",
             AppError::Hook { .. } => "hook_failed",
             AppError::HookTimeout { .. } => "hook_timeout",

@@ -106,8 +106,8 @@ pub fn discard_file(path: &str, file: &str) -> AppResult<bool> {
     let is_tracked = index.get_path(Path::new(file), 0).is_some();
     if !is_tracked {
         let full = workdir.join(file);
-        if full.is_file() {
-            std::fs::remove_file(full)?;
+        if full.is_file() || full.is_symlink() {
+            super::worktree_path::remove_entry(&full)?;
         }
     } else if let Some(mut sub) = super::submodule::drifted(&repo, file) {
         super::submodule::checkout_recorded(&mut sub)?;
@@ -132,8 +132,8 @@ pub fn discard_all(path: &str) -> AppResult<Vec<String>> {
         if entry.status().is_wt_new() {
             if let Some(rel) = entry.path() {
                 let full = workdir.join(rel);
-                if full.is_file() {
-                    let _ = std::fs::remove_file(full);
+                if full.is_file() || full.is_symlink() {
+                    let _ = super::worktree_path::remove_entry(&full);
                 }
             }
         }

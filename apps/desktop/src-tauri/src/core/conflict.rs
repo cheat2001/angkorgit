@@ -19,12 +19,23 @@ pub fn list(path: &str) -> AppResult<Vec<String>> {
     Ok(paths)
 }
 
+fn text_conflict(workdir: &Path, file: &str) -> AppResult<std::path::PathBuf> {
+    let full = super::worktree_path::contained(workdir, file)?;
+    if full.is_symlink() {
+        return Err(AppError::other(format!(
+            "{file} is a symbolic link, so there is no text to merge. Pick a side in a terminal \
+             with git checkout --ours or --theirs, then stage it"
+        )));
+    }
+    Ok(full)
+}
+
 pub fn read(path: &str, file: &str) -> AppResult<ConflictFile> {
     let repo = super::repo::open(path)?;
     let workdir = repo
         .workdir()
         .ok_or_else(|| AppError::other("bare repository"))?;
-    let content = std::fs::read_to_string(workdir.join(file))?;
+    let content = std::fs::read_to_string(text_conflict(workdir, file)?)?;
     let has_markers = content.contains("<<<<<<<");
     Ok(ConflictFile {
         path: file.to_string(),
@@ -38,7 +49,7 @@ pub fn resolve(path: &str, file: &str, content: &str) -> AppResult<()> {
     let workdir = repo
         .workdir()
         .ok_or_else(|| AppError::other("bare repository"))?;
-    std::fs::write(workdir.join(file), content)?;
+    std::fs::write(text_conflict(workdir, file)?, content)?;
 
     let mut index = repo.index()?;
     index.remove_path(Path::new(file)).ok(); // clears conflict stages

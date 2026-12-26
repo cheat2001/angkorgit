@@ -20,3 +20,4 @@ pub mod stage;
 pub mod submodule;
 pub mod types;
 pub mod worktree;
+pub mod worktree_path;
