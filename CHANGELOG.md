@@ -18,6 +18,12 @@ All notable changes to AngKorGit are documented here. The format follows
   rarely changes from 4.4 s to 2.9 s. When reading the status is slow because file
   timestamps changed, AngKorGit now has Git refresh its index in the background, which
   took that status from 1.6 s to 0.15 s.
+- A commit message that was wrapped at about 72 columns reads as normal paragraphs in
+  the commit panel, instead of breaking again in the middle of a line. Lists, code and
+  trailers stay as they are, and editing the message still shows the original.
+- The graph shows the exact number of commits instead of "200+".
+- The graph no longer shows a second "HEAD" label for the remote's default branch. It
+  looked like the place you had checked out.
 - Unsaved text in the built-in editor is kept when you open a diff, look at a file's
   history or switch to another repository, and it is there when you come back. It is
   still lost when you quit.
@@ -48,14 +54,16 @@ All notable changes to AngKorGit are documented here. The format follows
 - On Windows, Open in external app went through `cmd /C start`, so a file in a
   repository with `&` or `%` in its name could run commands when you opened it. Files
   now open through the system shell API and never through cmd.
-- A GitLab token is only ever sent over HTTPS. Verifying a GitLab account, the
-  background account check and the self-hosted merge request list used to retry over
-  plain HTTP when HTTPS failed, which someone on your network could force to read the
-  token. A self-hosted GitLab that only speaks HTTP can no longer use a connected
-  account.
-- Saved accounts are no longer offered to `http://` remotes. Fetch, pull and push
-  used to pick the token by host alone, so an `http://` remote on a connected host
-  got it in clear text.
+- Saved accounts are only used over HTTPS unless you allow HTTP for that account.
+  Fetch, pull and push used to pick the token by host alone, so an `http://` remote got
+  it in clear text, and GitLab checks retried over plain HTTP when HTTPS failed, which
+  someone on your network could force to read the token.
+- If you already use a self-hosted server over HTTP, it keeps working. The first time
+  you fetch, pull or push there, AngKorGit turns on Allow http for that account and
+  tells you once that the connection is not encrypted. You can turn it off in Settings,
+  Authentication.
+- New accounts start with Allow http off, and AngKorGit asks before it sends a token
+  over HTTP. Accounts on github.com, gitlab.com and bitbucket.org never use HTTP.
 - Requests that carry a token or an AI key no longer follow a redirect to another
   host. Only the `Authorization` header was dropped before, so a GitLab token or an
   AI API key went along with the redirect.
