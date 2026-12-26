@@ -582,22 +582,30 @@ test('text selection in a diff survives the right-click copy menu', async ({ pag
 
   const selectRows = () =>
     page.evaluate(() => {
-      const rows = [...document.querySelectorAll('[data-diff-layer] > div')];
-      const range = document.createRange();
-      range.setStartBefore(rows[2]);
-      range.setEndAfter(rows[5]);
-      const selection = window.getSelection();
-      selection?.removeAllRanges();
-      selection?.addRange(range);
+      const visible = [...document.querySelectorAll<HTMLElement>('[data-diff-layer] [data-diff-row]')].filter((el) => {
+        const { x, y, height } = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(x + 60, y + height / 2)) && (el.textContent ?? '').trim();
+      });
+      const texts = (el: HTMLElement) => {
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        const found: Text[] = [];
+        while (walker.nextNode()) found.push(walker.currentNode as Text);
+        return found;
+      };
+      const start = texts(visible[2])[0];
+      const end = texts(visible[5]).at(-1)!;
+      window.getSelection()?.setBaseAndExtent(start, 0, end, end.length);
+      return visible[3].dataset.diffRow;
     });
   const selectionLength = () =>
     page.evaluate(() => window.getSelection()?.toString().trim().length ?? 0);
-  const row = page.locator('[data-diff-layer] > div').nth(3);
 
-  await selectRows();
+  const row = page.locator(`[data-diff-layer] [data-diff-row="${await selectRows()}"]`);
   await row.click({ button: 'right', position: { x: 60, y: 8 } });
   const copyLine = page.getByRole('menuitem', { name: 'Copy line' });
   await expect(copyLine).toBeVisible();
+  await expect.poll(selectionLength).toBeGreaterThan(0);
+  await page.evaluate(() => window.getSelection()?.removeAllRanges());
   await expect.poll(selectionLength).toBeGreaterThan(0);
   await copyLine.click();
   await expect(copyLine).not.toBeVisible();
