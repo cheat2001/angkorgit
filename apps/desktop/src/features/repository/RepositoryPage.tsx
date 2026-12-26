@@ -163,9 +163,19 @@ export function RepositoryPage() {
       if (cancelled) fn();
       else unlisten = fn;
     });
+    let lastFocusRefresh = 0;
+    const onWindowFocus = () => {
+      if (cancelled || document.hidden) return;
+      const now = Date.now();
+      if (now - lastFocusRefresh < 1_000) return;
+      lastFocusRefresh = now;
+      void handleChange().catch(() => undefined);
+    };
+    window.addEventListener('focus', onWindowFocus);
 
     return () => {
       cancelled = true;
+      window.removeEventListener('focus', onWindowFocus);
       unlisten?.();
       void ipc.watchStop(repoPath);
     };
