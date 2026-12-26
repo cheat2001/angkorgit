@@ -85,7 +85,7 @@ const PROVIDERS: Record<ProviderKind, ProviderPreset> = {
     label: 'GitLab (self-hosted)',
     defaultHost: '',
     hostEditable: true,
-    tokenPage: (host) => (host ? `http://${host}/-/user_settings/personal_access_tokens` : null),
+    tokenPage: (host) => (host ? `https://${host}/-/user_settings/personal_access_tokens` : null),
     tokenHint: 'Personal access token with read_repository and write_repository. Repository browsing uses HTTPS and requires read_api.',
     usernameHint: 'username (detected from the token)',
   },
@@ -169,22 +169,20 @@ async function validateToken(
       return { login: (JSON.parse(res.body) as { login: string }).login };
     }
     if (provider === 'gitlab' || provider === 'gitlab-self') {
-      for (const scheme of ['https', 'http']) {
-        try {
-          const res = await ipc.httpRequest({
-            url: `${scheme}://${host}/api/v4/user`,
-            method: 'GET',
-            headers: { 'private-token': token, 'user-agent': 'AngKorGit' },
-          });
-          if (res.status === 200) {
-            return { login: (JSON.parse(res.body) as { username: string }).username };
-          }
-          if (res.status === 401 || res.status === 403) {
-            throw new Error(`GitLab rejected the token (${res.status})`);
-          }
-        } catch (error) {
-          if ((error as Error).message?.includes('rejected')) throw error;
+      try {
+        const res = await ipc.httpRequest({
+          url: `https://${host}/api/v4/user`,
+          method: 'GET',
+          headers: { 'private-token': token, 'user-agent': 'AngKorGit' },
+        });
+        if (res.status === 200) {
+          return { login: (JSON.parse(res.body) as { username: string }).username };
         }
+        if (res.status === 401 || res.status === 403) {
+          throw new Error(`GitLab rejected the token (${res.status})`);
+        }
+      } catch (error) {
+        if ((error as Error).message?.includes('rejected')) throw error;
       }
       return 'unreachable';
     }

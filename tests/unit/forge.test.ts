@@ -464,44 +464,29 @@ describe('github validation errors', () => {
   });
 });
 
-describe('gitlab self-hosted scheme fallback', () => {
-  it('retries over http when the https transport fails on a self-hosted instance', async () => {
-    const calls: HttpRequest[] = [];
-    const http = async (request: HttpRequest): Promise<HttpResponse> => {
-      calls.push(request);
-      if (request.url.startsWith('https://')) {
-        throw new Error('request failed: error sending request for url');
-      }
-      return { status: 200, body: '[]' };
-    };
-    const remote = parseForgeRemote('git@gitlab.example.com:team/api.git');
-    if (!remote) throw new Error('expected a parsed remote');
-    const prs = await gitlabForgeProvider(remote, http).listOpenPullRequests();
-    expect(prs).toEqual([]);
-    expect(calls[0].url.startsWith('https://gitlab.example.com/api/v4/')).toBe(true);
-    expect(calls[1].url.startsWith('http://gitlab.example.com/api/v4/')).toBe(true);
-  });
-
-  it('never falls back to http for gitlab.com or on api-level errors', async () => {
+describe('gitlab transport over https only', () => {
+  it('never retries a self-hosted request over http when https fails', async () => {
     const attempted: string[] = [];
     const failing = async (request: HttpRequest): Promise<HttpResponse> => {
       attempted.push(request.url);
       throw new Error('request failed: error sending request for url');
     };
-    const cloud = parseForgeRemote('git@gitlab.com:group/project.git');
-    if (!cloud) throw new Error('expected a parsed remote');
-    await expect(gitlabForgeProvider(cloud, failing).listOpenPullRequests()).rejects.toThrow();
-    expect(attempted).toHaveLength(1);
-
-    const apiError = async (): Promise<HttpResponse> => ({
-      status: 401,
-      body: JSON.stringify({ message: '401 Unauthorized' }),
-    });
-    const selfHosted = parseForgeRemote('git@gitlab.example.com:group/project.git');
-    if (!selfHosted) throw new Error('expected a parsed remote');
+    const remote = parseForgeRemote('git@gitlab.example.com:team/api.git');
+    if (!remote) throw new Error('expected a parsed remote');
+    const provider = gitlabForgeProvider(remote, failing);
+    await expect(provider.listOpenPullRequests()).rejects.toThrow();
+    await expect(provider.defaultBranch()).rejects.toThrow();
     await expect(
-      gitlabForgeProvider(selfHosted, apiError).listOpenPullRequests(),
-    ).rejects.toMatchObject({ status: 401 });
+      provider.createPullRequest({
+        title: 't',
+        body: '',
+        sourceBranch: 'f',
+        targetBranch: 'main',
+        draft: false,
+      }),
+    ).rejects.toThrow();
+    expect(attempted).toHaveLength(3);
+    expect(attempted.every((url) => url.startsWith('https://gitlab.example.com/api/v4/'))).toBe(true);
   });
 });
 
@@ -636,47 +621,6 @@ describe('reviewer candidates and requests', () => {
     });
     const createCall = calls.find((c) => c.method === 'POST');
     expect(JSON.parse(createCall?.body ?? '{}').reviewers).toEqual([{ uuid: '{u-1}' }]);
-  });
-});
-
-describe('gitlab scheme fallback safety', () => {
-  it('never retries a POST over http', async () => {
-    const attempted: string[] = [];
-    const http = async (request: HttpRequest): Promise<HttpResponse> => {
-      attempted.push(request.url);
-      throw new Error('request failed: error sending request for url');
-    };
-    const remote = parseForgeRemote('git@gitlab-post.corp.dev:g/p.git');
-    if (!remote) throw new Error('expected a parsed remote');
-    await expect(
-      gitlabForgeProvider(remote, http).createPullRequest({
-        title: 't',
-        body: '',
-        sourceBranch: 'f',
-        targetBranch: 'main',
-        draft: false,
-      }),
-    ).rejects.toThrow();
-    expect(attempted).toHaveLength(1);
-    expect(attempted[0].startsWith('https://')).toBe(true);
-  });
-
-  it('keeps a valid base when concurrent requests fall back together', async () => {
-    const urls: string[] = [];
-    const http = async (request: HttpRequest): Promise<HttpResponse> => {
-      urls.push(request.url);
-      if (request.url.startsWith('https://')) {
-        throw new Error('request failed: error sending request for url');
-      }
-      return { status: 200, body: request.url.includes('/merge_requests') ? '[]' : '{}' };
-    };
-    const remote = parseForgeRemote('git@gitlab-race.corp.dev:g/p.git');
-    if (!remote) throw new Error('expected a parsed remote');
-    const provider = gitlabForgeProvider(remote, http);
-    await Promise.all([provider.listOpenPullRequests(), provider.defaultBranch()]);
-    await provider.listOpenPullRequests();
-    expect(urls.every((url) => !url.includes('undefined'))).toBe(true);
-    expect(urls[urls.length - 1].startsWith('http://gitlab-race.corp.dev/api/v4/')).toBe(true);
   });
 });
 

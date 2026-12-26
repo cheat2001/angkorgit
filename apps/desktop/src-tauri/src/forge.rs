@@ -74,8 +74,11 @@ pub async fn request(
     host: String,
     mut request: HttpRequest,
 ) -> AppResult<HttpResponse> {
-    let url_host = accounts::host_of_url(&request.url)
-        .ok_or_else(|| AppError::other("forge requests need an absolute http(s) URL"))?;
+    let url_host = accounts::https_host_of_url(&request.url).ok_or_else(|| {
+        AppError::other(
+            "a hosting account token is only sent over https, and this request is not https",
+        )
+    })?;
     if !url_host_allowed(&host, &url_host) {
         return Err(AppError::other(format!(
             "forge request to {url_host} does not match the remote host {host}"
@@ -105,6 +108,22 @@ pub async fn request(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_token_request_over_plain_http_is_refused_before_any_lookup() {
+        let refused = tauri::async_runtime::block_on(request(
+            None,
+            "gitlab.example.com".to_string(),
+            HttpRequest {
+                url: "http://gitlab.example.com/api/v4/user".to_string(),
+                method: "GET".to_string(),
+                headers: Default::default(),
+                body: None,
+            },
+        ));
+        let message = refused.err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(message.contains("only sent over https"), "{message}");
+    }
 
     #[test]
     fn missing_token_is_reported_differently_from_no_account() {

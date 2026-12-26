@@ -37,29 +37,14 @@ export function gitlabMessage(body: string): string | null {
   }
 }
 
-const workingBaseByHost = new Map<string, number>();
-
 export function gitlabForgeProvider(remote: ForgeRemote, http: HttpClient): ForgeProvider {
   const projectId = encodeURIComponent(`${remote.owner}/${remote.repo}`);
-  const bases = [`${remote.scheme}://${remote.host}/api/v4`];
-  if (remote.scheme === 'https' && remote.host.split(':')[0] !== 'gitlab.com') {
-    bases.push(`http://${remote.host}/api/v4`);
-  }
-  const baseIndex = () => Math.min(workingBaseByHost.get(remote.host) ?? 0, bases.length - 1);
+  const base = `${remote.scheme}://${remote.host}/api/v4`;
 
   const requestJson = createForgeJsonRequest(http, 'gitlab', 'GitLab', gitlabMessage);
 
-  const request = async (method: 'GET' | 'POST', path: string, payload?: unknown): Promise<unknown> => {
-    const index = baseIndex();
-    try {
-      return await requestJson(`${bases[index]}${path}`, method, payload);
-    } catch (error) {
-      if (error instanceof ForgeError || method !== 'GET' || index + 1 >= bases.length) throw error;
-      const result = await requestJson(`${bases[index + 1]}${path}`, method, payload);
-      workingBaseByHost.set(remote.host, index + 1);
-      return result;
-    }
-  };
+  const request = (method: 'GET' | 'POST', path: string, payload?: unknown): Promise<unknown> =>
+    requestJson(`${base}${path}`, method, payload);
 
   const mapMergeRequest = (mr: GitlabMergeRequest): PullRequestInfo => ({
     number: mr.iid,

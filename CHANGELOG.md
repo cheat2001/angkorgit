@@ -22,6 +22,11 @@ All notable changes to AngKorGit are documented here. The format follows
 - On Windows, Open in external app went through `cmd /C start`, so a file in a
   repository with `&` or `%` in its name could run commands when you opened it. Files
   now open through the system shell API and never through cmd.
+- A GitLab token is only ever sent over HTTPS. Verifying a GitLab account, the
+  background account check and the self-hosted merge request list used to retry over
+  plain HTTP when HTTPS failed, which someone on your network could force to read the
+  token. A self-hosted GitLab that only speaks HTTP can no longer use a connected
+  account.
 - Saved accounts are no longer offered to `http://` remotes. Fetch, pull and push
   used to pick the token by host alone, so an `http://` remote on a connected host
   got it in clear text.

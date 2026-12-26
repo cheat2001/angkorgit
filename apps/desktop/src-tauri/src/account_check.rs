@@ -115,59 +115,59 @@ async fn probe_github(token: &str) -> Verdict {
     }
 }
 
+fn gitlab_api_url(host: &str, path: &str) -> String {
+    format!("https://{host}/api/v4/{path}")
+}
+
 async fn probe_gitlab(host: &str, token: &str) -> Verdict {
     let Ok(client) = crate::http::shared_client() else {
         return Verdict::Unreachable;
     };
-    for scheme in ["https", "http"] {
-        let url = format!("{scheme}://{host}/api/v4/personal_access_tokens/self");
-        let Ok(res) = client
-            .get(&url)
-            .header("private-token", token)
-            .header("user-agent", "AngKorGit")
-            .send()
-            .await
-        else {
-            continue;
-        };
-        let status = res.status().as_u16();
-        if status == 401 {
+    let Ok(res) = client
+        .get(gitlab_api_url(host, "personal_access_tokens/self"))
+        .header("private-token", token)
+        .header("user-agent", "AngKorGit")
+        .send()
+        .await
+    else {
+        return Verdict::Unreachable;
+    };
+    let status = res.status().as_u16();
+    if status == 401 {
+        return Verdict::Unauthorized;
+    }
+    if res.status().is_success() {
+        let body = res.text().await.unwrap_or_default();
+        let parsed: Option<serde_json::Value> = serde_json::from_str(&body).ok();
+        let active = parsed
+            .as_ref()
+            .and_then(|v| v.get("active").and_then(serde_json::Value::as_bool))
+            .unwrap_or(true);
+        let revoked = parsed
+            .as_ref()
+            .and_then(|v| v.get("revoked").and_then(serde_json::Value::as_bool))
+            .unwrap_or(false);
+        if !active || revoked {
             return Verdict::Unauthorized;
         }
-        if res.status().is_success() {
-            let body = res.text().await.unwrap_or_default();
-            let parsed: Option<serde_json::Value> = serde_json::from_str(&body).ok();
-            let active = parsed
-                .as_ref()
-                .and_then(|v| v.get("active").and_then(serde_json::Value::as_bool))
-                .unwrap_or(true);
-            let revoked = parsed
-                .as_ref()
-                .and_then(|v| v.get("revoked").and_then(serde_json::Value::as_bool))
-                .unwrap_or(false);
-            if !active || revoked {
-                return Verdict::Unauthorized;
-            }
-            let expires_at = parsed
-                .as_ref()
-                .and_then(|v| v.get("expires_at").and_then(serde_json::Value::as_str))
-                .map(str::to_string);
-            return Verdict::Valid { expires_at };
-        }
-        if status == 404 {
-            return probe_gitlab_user(scheme, host, token).await;
-        }
+        let expires_at = parsed
+            .as_ref()
+            .and_then(|v| v.get("expires_at").and_then(serde_json::Value::as_str))
+            .map(str::to_string);
+        return Verdict::Valid { expires_at };
+    }
+    if status == 404 {
+        return probe_gitlab_user(host, token).await;
     }
     Verdict::Unreachable
 }
 
-async fn probe_gitlab_user(scheme: &str, host: &str, token: &str) -> Verdict {
+async fn probe_gitlab_user(host: &str, token: &str) -> Verdict {
     let Ok(client) = crate::http::shared_client() else {
         return Verdict::Unreachable;
     };
-    let url = format!("{scheme}://{host}/api/v4/user");
     match client
-        .get(&url)
+        .get(gitlab_api_url(host, "user"))
         .header("private-token", token)
         .header("user-agent", "AngKorGit")
         .send()
@@ -194,5 +194,19 @@ async fn probe_bitbucket(email: &str, token: &str) -> Verdict {
         Ok(res) if res.status().is_success() => Verdict::Valid { expires_at: None },
         Ok(res) if res.status().as_u16() == 401 => Verdict::Unauthorized,
         _ => Verdict::Unreachable,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gitlab_checks_only_ever_go_out_over_https() {
+        assert_eq!(
+            gitlab_api_url("gitlab.example.com:8443", "user"),
+            "https://gitlab.example.com:8443/api/v4/user"
+        );
+        assert!(gitlab_api_url("gitlab.com", "personal_access_tokens/self").starts_with("https://"));
     }
 }
