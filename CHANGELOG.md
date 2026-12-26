@@ -11,7 +11,26 @@ All notable changes to AngKorGit are documented here. The format follows
   to copy them with their `+`, `-` and space prefixes, ready to paste into a chat or
   a review comment. In side by side view it copies both sides of the selected rows.
 
+### Changed
+- Much faster on big repositories. On a repository with 100,000 commits, 20,000 files
+  and 200 branches, scrolling deep into the graph went from about 530 ms a page to
+  20 ms, refreshing the branch list from 2.8 s to 0.3 s, and the history of a file that
+  rarely changes from 4.4 s to 2.9 s. When reading the status is slow because file
+  timestamps changed, AngKorGit now has Git refresh its index in the background, which
+  took that status from 1.6 s to 0.15 s.
+- Unsaved text in the built-in editor is kept when you open a diff, look at a file's
+  history or switch to another repository, and it is there when you come back. It is
+  still lost when you quit.
+
 ### Fixed
+- The built-in editor turned Windows line endings into Unix ones when you saved, so
+  every line of the file showed up as changed. It now keeps the ending of each line.
+- Saving in the built-in editor no longer overwrites a file that something else changed
+  in the meantime. It asks first.
+- Stashing or discarding a symbolic link whose target is missing left the link in the
+  working copy. Applying one file from a stash also brings a link back as a link.
+- Recent versions of the Gemini CLI refused to start from AngKorGit with "not running in
+  a trusted directory".
 - Two open tabs with the same long folder name drew their parent folder hint over
   the next tab, and the active one lost its close button. The hint now stays inside
   its own tab (#94).
@@ -19,6 +38,13 @@ All notable changes to AngKorGit are documented here. The format follows
   the only thing missing, instead of just "Commit" on a disabled button (#92).
 
 ### Security
+- A symbolic link in a repository can no longer make AngKorGit read or write a file
+  outside that repository, for example when resolving a conflict or editing a file.
+- Claude Code, OpenCode and Cursor are now started without the tools they do not need
+  for writing text (read only for Cursor), so text hidden in a diff cannot talk them
+  into running something. Every request also runs in its own private, empty folder.
+- The app window has a content security policy, so it only runs its own code.
+- Updated `rustls` and `cookie` to versions that fix reported vulnerabilities.
 - On Windows, Open in external app went through `cmd /C start`, so a file in a
   repository with `&` or `%` in its name could run commands when you opened it. Files
   now open through the system shell API and never through cmd.
