@@ -28,7 +28,7 @@ describe('cliAgentProvider', () => {
     const provider = cliAgentProvider(config(), runner({ stdout: 'feat: hello' }, calls));
     await provider.complete({ messages: [{ role: 'system', content: 'sys' }, { role: 'user', content: 'diff' }] });
     expect(calls).toHaveLength(1);
-    expect(calls[0].args).toEqual(['-p', '--output-format', 'text']);
+    expect(calls[0].args).toEqual(['-p', '--tools', '', '--strict-mcp-config', '--output-format', 'text']);
     expect(calls[0].stdin).toBe('sys\n\ndiff');
   });
 
@@ -87,7 +87,7 @@ describe('cliAgentProvider', () => {
 describe('cli agent specs', () => {
   it('every agent builds argument lists without the prompt embedded', () => {
     for (const spec of Object.values(CLI_AGENTS)) {
-      expect(spec.args('')).not.toContain('');
+      expect(spec.args('').filter((arg, i, all) => arg === '' && all[i - 1] !== '--tools')).toEqual([]);
       expect(spec.args('m').length).toBeGreaterThanOrEqual(spec.args('').length);
     }
   });
@@ -122,8 +122,8 @@ describe('cli agent specs', () => {
 
   it('cursor runs in print mode with the prompt as the last positional argument', async () => {
     expect(CLI_AGENTS.cursor.binary).toBe('agent');
-    expect(CLI_AGENTS.cursor.args('')).toEqual(['-p', '--trust', '--output-format', 'text']);
-    expect(CLI_AGENTS.cursor.args('gpt-5.4').join(' ')).toBe('-p --trust --output-format text --model gpt-5.4');
+    expect(CLI_AGENTS.cursor.args('')).toEqual(['-p', '--trust', '--mode', 'ask', '--output-format', 'text']);
+    expect(CLI_AGENTS.cursor.args('gpt-5.4').join(' ')).toBe('-p --trust --mode ask --output-format text --model gpt-5.4');
     const calls: CliRunRequest[] = [];
     const provider = cliAgentProvider(
       config({ cliAgent: 'cursor', cliPath: '/home/u/.local/bin/cursor-agent' }),

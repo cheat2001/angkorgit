@@ -10,6 +10,7 @@ import {
 } from './types';
 
 export const CLI_OUTPUT_FILE = '{OUTPUT_FILE}';
+const NO_TOOLS = '';
 
 export interface CliAgentSpec {
   id: CliAgentId;
@@ -25,7 +26,15 @@ export const CLI_AGENTS: Record<CliAgentId, CliAgentSpec> = {
     label: 'Claude Code',
     binary: 'claude',
     promptVia: 'stdin',
-    args: (model) => ['-p', '--output-format', 'text', ...(model ? ['--model', model] : [])],
+    args: (model) => [
+      '-p',
+      '--tools',
+      NO_TOOLS,
+      '--strict-mcp-config',
+      '--output-format',
+      'text',
+      ...(model ? ['--model', model] : []),
+    ],
   },
   copilot: {
     id: 'copilot',
@@ -85,7 +94,7 @@ export const CLI_AGENTS: Record<CliAgentId, CliAgentSpec> = {
     label: 'Cursor CLI',
     binary: 'agent',
     promptVia: 'arg',
-    args: (model) => ['-p', '--trust', '--output-format', 'text', ...(model ? ['--model', model] : [])],
+    args: (model) => ['-p', '--trust', '--mode', 'ask', '--output-format', 'text', ...(model ? ['--model', model] : [])],
   },
 };
 

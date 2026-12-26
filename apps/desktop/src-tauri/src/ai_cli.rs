@@ -18,6 +18,7 @@ const AGENTS: &[(&str, &str, &[&str])] = &[
 ];
 
 const OUTPUT_FILE_PLACEHOLDER: &str = "{OUTPUT_FILE}";
+const OPENCODE_NO_TOOLS: &str = r#"{"permission":{"*":"deny"}}"#;
 const VERSION_TIMEOUT: Duration = Duration::from_secs(15);
 const OUTPUT_DRAIN: Duration = Duration::from_secs(1);
 const PROCESS_EXIT_GRACE: Duration = Duration::from_secs(1);
@@ -180,6 +181,15 @@ fn launch_command(program: &Path) -> Command {
         }
     }
     crate::proc::hidden(program)
+}
+
+fn agent_env(program: &str) -> Option<(&'static str, &'static str)> {
+    let stem = Path::new(program).file_stem()?.to_str()?.to_lowercase();
+    match stem.as_str() {
+        "opencode" => Some(("OPENCODE_CONFIG_CONTENT", OPENCODE_NO_TOOLS)),
+        "gemini" => Some(("GEMINI_CLI_TRUST_WORKSPACE", "true")),
+        _ => None,
+    }
 }
 
 fn is_supported(program: &str) -> bool {
@@ -949,12 +959,15 @@ pub fn detect() -> Vec<CliAgentInfo> {
         .collect()
 }
 
-fn temp_output_path() -> PathBuf {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or_default();
-    std::env::temp_dir().join(format!("angkorgit-ai-{}-{nanos}.txt", std::process::id()))
+fn private_folder() -> std::io::Result<tempfile::TempDir> {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("angkorgit-ai-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    builder.tempdir()
 }
 
 pub fn run(request: CliRunRequest) -> AppResult<CliRunResult> {
@@ -966,13 +979,16 @@ pub fn run(request: CliRunRequest) -> AppResult<CliRunResult> {
     }
     let timeout = Duration::from_secs(request.timeout_secs.unwrap_or(240).clamp(1, 600));
 
+    let folder = private_folder()?;
     let mut output_file: Option<PathBuf> = None;
     let args: Vec<String> = request
         .args
         .iter()
         .map(|arg| {
             if arg == OUTPUT_FILE_PLACEHOLDER {
-                let file = output_file.get_or_insert_with(temp_output_path).clone();
+                let file = output_file
+                    .get_or_insert_with(|| folder.path().join("answer.txt"))
+                    .clone();
                 file.to_string_lossy().into_owned()
             } else {
                 arg.clone()
@@ -984,16 +1000,18 @@ pub fn run(request: CliRunRequest) -> AppResult<CliRunResult> {
     let mut command = launch_command(Path::new(&request.program));
     command
         .args(&args)
-        .current_dir(std::env::temp_dir())
+        .current_dir(folder.path())
         .env("PATH", search_path(program_dir.as_deref()))
         .env("NO_COLOR", "1")
         .env("CLICOLOR", "0")
         .env("TERM", "dumb");
+    if let Some((key, value)) = agent_env(&request.program) {
+        command.env(key, value);
+    }
 
     let result = capture(command, &request.stdin, timeout);
     let output = output_file.as_ref().and_then(|file| {
         let content = std::fs::read_to_string(file).ok();
-        let _ = std::fs::remove_file(file);
         content.filter(|c| !c.trim().is_empty())
     });
     let captured = result.map_err(|e| {
@@ -1020,6 +1038,47 @@ mod tests {
         let mut background = None;
         let run = run_tree(tree, "", timeout, |processes| background = Some(processes));
         (run, background)
+    }
+
+    #[test]
+    fn opencode_always_runs_with_every_tool_denied() {
+        for program in ["opencode", "/opt/homebrew/bin/opencode", "opencode.cmd"] {
+            let (key, value) = agent_env(program).unwrap();
+            assert_eq!(key, "OPENCODE_CONFIG_CONTENT");
+            let config: serde_json::Value = serde_json::from_str(value).unwrap();
+            assert_eq!(config["permission"]["*"], "deny");
+        }
+        assert!(agent_env("claude").is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn every_run_gets_its_own_private_empty_folder() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let agent = fake_agent(
+            dir.path(),
+            "cat > /dev/null\npwd\nls -A | wc -l\ntouch leftover",
+        );
+        let run_once = || {
+            let result = run(CliRunRequest {
+                program: agent.to_string_lossy().into_owned(),
+                args: vec![],
+                stdin: String::new(),
+                timeout_secs: Some(10),
+            })
+            .unwrap();
+            let mut lines = result.stdout.lines().map(|l| l.trim().to_string());
+            (lines.next().unwrap(), lines.next().unwrap())
+        };
+        let (first, first_count) = run_once();
+        let (second, second_count) = run_once();
+        assert_ne!(first, second);
+        assert_eq!((first_count.as_str(), second_count.as_str()), ("0", "0"));
+        assert!(!Path::new(&first).exists());
+        let folder = private_folder().unwrap();
+        let mode = folder.path().metadata().unwrap().permissions().mode();
+        assert_eq!(mode & 0o077, 0);
     }
 
     #[test]
